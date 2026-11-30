@@ -211,6 +211,14 @@ class ApiSportsClient(
         }
     }
 
+    /** Upcoming fixtures for favourite-team widgets, shared with the quota-aware cache. */
+    suspend fun nextFixture(teamId: String, zone: ZoneId): Match? {
+        if (!isEnabled || !teamId.startsWith("af_")) return null
+        val id = teamId.removePrefix("af_").toIntOrNull() ?: return null
+        val fixtures = get("/fixtures?team=$id&next=1", 6 * HOUR)?.optJSONArray("response") ?: return null
+        return fixtures.optJSONObject(0)?.let { parser.parseMatch(it, zone) }
+    }
+
     /** Reads a cache entry without ever touching the network. */
     private fun readCache(name: String, ttlMs: Long): JSONObject? {
         val file = cacheFile(name)

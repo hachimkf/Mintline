@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
@@ -23,6 +25,8 @@ import com.example.mintline.theme.MintlineTheme
 import com.example.mintline.ui.main.MainScreenViewModel
 
 class MainActivity : ComponentActivity() {
+
+  private var initialMatchId by mutableStateOf<String?>(null)
 
   private val requestPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission()
@@ -42,16 +46,14 @@ class MainActivity : ComponentActivity() {
       }
     }
 
-    val initialMatchId = intent?.getStringExtra("nav_match_id")
+    initialMatchId = intent?.getStringExtra("nav_match_id")
 
     setContent {
       val viewModel: MainScreenViewModel = viewModel()
       val state by viewModel.uiState.collectAsStateWithLifecycle()
 
       LaunchedEffect(initialMatchId) {
-        if (!initialMatchId.isNullOrBlank()) {
-          viewModel.openMatchDetail(initialMatchId)
-        }
+        initialMatchId?.takeIf { it.isNotBlank() }?.let { viewModel.openMatchDetail(it) }
       }
 
       MintlineTheme(themeMode = state.themeMode, reducedMotion = state.reducedMotion) {
@@ -65,5 +67,6 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    initialMatchId = intent.getStringExtra("nav_match_id")
   }
 }

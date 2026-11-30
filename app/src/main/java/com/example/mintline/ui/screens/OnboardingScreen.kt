@@ -92,12 +92,13 @@ fun OnboardingScreen(
     var step by rememberSaveable { mutableIntStateOf(0) }
     var leagues by remember { mutableStateOf(initialLeagues) }
     var teams by remember { mutableStateOf(initialTeams) }
+    var query by rememberSaveable(step) { mutableStateOf("") }
     val scheme = MaterialTheme.colorScheme
     val current = Step.entries[step]
 
     val items = remember(current) {
         when (current) {
-            Step.LEAGUES -> FootballCatalog.leagues.take(32).map { PickItem(it.slug, it.name, it.logoUrl, it.country) }
+            Step.LEAGUES -> FootballCatalog.leagues.map { PickItem(it.slug, it.name, it.logoUrl, it.country) }
             Step.CLUBS -> FootballCatalog.clubs.map { PickItem(it.espnId, it.name, it.logoUrl, null) }
             Step.NATIONS -> FootballCatalog.nations.map { PickItem(it.espnId, it.name, it.logoUrl, null) }
         }
@@ -168,7 +169,15 @@ fun OnboardingScreen(
                             Text(s.subtitle, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant)
                         }
                     }
-                    itemsIndexed(items, key = { _, it -> "${s.name}_${it.id}" }) { i, item ->
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        com.example.mintline.ui.components.ChoiceSearchField(query, { query = it }, "Search ${s.title.removePrefix("Your ")}")
+                    }
+                    if (items.none { it.name.contains(query.trim(), true) || it.caption.orEmpty().contains(query.trim(), true) }) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Text("No matches found", modifier = Modifier.padding(16.dp), color = scheme.onSurfaceVariant)
+                        }
+                    }
+                    itemsIndexed(items.filter { it.name.contains(query.trim(), true) || it.caption.orEmpty().contains(query.trim(), true) }, key = { _, it -> "${s.name}_${it.id}" }) { i, item ->
                         PickTile(
                             item = item,
                             selected = item.id in selected,

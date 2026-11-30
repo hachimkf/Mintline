@@ -104,7 +104,7 @@ class LiveMatchService : Service() {
 
         // Goal alert when the score moves
         lastScores[id]?.let { (ph, pa) ->
-            if (hs > ph || aw > pa) postGoal(id, home.name, away.name, hs, aw, scorerFor(json, hs > ph), if (hs > ph) home.name else away.name, clock)
+            if (hs > ph || aw > pa) postGoal(id, home.name, away.name, hs, aw, scorerFor(json, hs > ph), if (hs > ph) home.name else away.name, clock, crest(if (hs > ph) home.logo else away.logo))
         }
         lastScores[id] = hs to aw
 
@@ -166,19 +166,40 @@ class LiveMatchService : Service() {
         return null
     }
 
-    private fun postGoal(id: String, home: String, away: String, hs: Int, aw: Int, scorer: String?, team: String, clock: String) {
-        val n = NotificationCompat.Builder(this, GOAL_CHANNEL)
+    /** Two-step heads-up: ball flies into the net, then the scorer is revealed. */
+    private fun postGoal(id: String, home: String, away: String, hs: Int, aw: Int, scorer: String?, team: String, clock: String, crest: Bitmap?) {
+        val nid = notifId(id) + 7
+        val score = "$hs – $aw"
+        val line = "$home $score $away"
+        val anim = RemoteViews(packageName, R.layout.notification_goal_anim).apply {
+            setTextViewText(R.id.goal_score, score)
+            setTextViewText(R.id.goal_team, team)
+        }
+        fun builder(content: RemoteViews) = NotificationCompat.Builder(this, GOAL_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_ball)
-            .setColor(0xFF3B6A00.toInt())
+            .setColor(0xFF2FA344.toInt())
             .setContentTitle("GOAL · $team")
-            .setContentText("$home $hs – $aw $away" + (scorer?.let { " · $it" } ?: "") + if (clock.isNotBlank()) " $clock" else "")
+            .setContentText(line + (scorer?.let { " · $it" } ?: "") + if (clock.isNotBlank()) " $clock" else "")
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(content)
+            .setCustomHeadsUpContentView(content)
+            .setCustomBigContentView(content)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_EVENT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(openMatch(id))
-            .build()
-        runCatching { NotificationManagerCompat.from(this).notify(notifId(id) + 7, n) }
+        runCatching { NotificationManagerCompat.from(this).notify(nid, builder(anim).build()) }
+        scope.launch {
+            delay(1_300)
+            val reveal = RemoteViews(packageName, R.layout.notification_goal).apply {
+                setTextViewText(R.id.goal_label, if (clock.isNotBlank()) "GOAL · ${clock.trim()}" else "GOAL")
+                setTextViewText(R.id.goal_scorer, scorer ?: team)
+                setTextViewText(R.id.goal_line, line)
+                crest?.let { setImageViewBitmap(R.id.goal_crest, it) }
+            }
+            runCatching { NotificationManagerCompat.from(this@LiveMatchService).notify(nid, builder(reveal).setOnlyAlertOnce(true).build()) }
+        }
     }
 
     private fun crest(url: String?): Bitmap? = url?.let { crestCache.getOrPut(it) { WidgetData.bitmap(it) } }
@@ -222,7 +243,7 @@ class LiveMatchService : Service() {
             ctx.getSharedPreferences("mintline_prefs", Context.MODE_PRIVATE).getBoolean("match_notifications", true)
 
         fun follow(ctx: Context, matchId: String, leagueId: String) {
-            if (!alertsEnabled(ctx)) return
+            if (!alertsEnabled(ctx) || !matchId.all { it.isDigit() }) return
             val i = Intent(ctx, LiveMatchService::class.java).setAction(ACTION_FOLLOW)
                 .putExtra(EXTRA_MATCH_ID, matchId).putExtra(EXTRA_LEAGUE, leagueId)
             runCatching { ContextCompat.startForegroundService(ctx, i) }

@@ -38,10 +38,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import coil.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -52,10 +48,12 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.mintline.model.LineupPlayer
@@ -138,11 +136,6 @@ private fun surname(name: String): String {
     }
 }
 
-/**
- * Full-length vertical pitch with both XIs. Pitch markings draw themselves
- * in, then players spring from the halfway line onto their spots, keeper first.
- * Tap a player to see their card below.
- */
 /** Player photo when the source has one (365Scores / API-Football line-ups); ESPN has none. */
 fun lineupPhotoUrl(player: LineupPlayer): String? = when {
     player.id.startsWith("s365a_") ->
@@ -153,9 +146,8 @@ fun lineupPhotoUrl(player: LineupPlayer): String? = when {
 
 /**
  * One team on a full pitch (switch with the Home / Away pills): markings draw
- * themselves in, then players spring onto their spots. Each token shows the
- * player's photo where available — otherwise a silhouette (women's for
- * women's teams) — with a shirt-number pill, a stem and their name.
+ * themselves in, then players spring onto their spots in white shirts with
+ * their name and number. Tap a shirt to see the player's details.
  */
 @Composable
 fun PitchLineup(
@@ -172,7 +164,6 @@ fun PitchLineup(
     val lineup = if (showHome) homeLineup else awayLineup
     val slots = remember(lineup) { lineup?.let { layoutTeam(it, mirrored = false) } ?: emptyList() }
     var selected by remember { mutableStateOf<LineupPlayer?>(null) }
-    val isWomen = women || lineup?.teamName?.let { it.endsWith("(W)") || it.contains("Women", true) } == true
 
     val linesProgress = remember { Animatable(if (reduced) 1f else 0f) }
     val tokenAnims = remember(slots) { List(slots.size) { Animatable(if (reduced) 1f else 0f) } }
@@ -244,7 +235,6 @@ fun PitchLineup(
                         from = Offset(target.x, hPx / 2f),
                         progress = tokenAnims.getOrNull(i)?.value ?: 1f,
                         ring = if (showHome) mint.home else mint.away,
-                        women = isWomen,
                         selected = selected?.id == s.player.id,
                         onClick = { selected = s.player }
                     )
@@ -281,17 +271,12 @@ fun PitchLineup(
 
 @Composable
 private fun PitchCanvas(progress: Float, modifier: Modifier = Modifier) {
-    val mint = Mint.colors
+    val pitchLine = Color.White.copy(alpha = 0.13f)
     Canvas(modifier) {
         val inset = 14.dp.toPx()
         val stroke = 2.dp.toPx()
-        // grass + mowing stripes
-        drawRect(mint.pitchGrass)
-        val bands = 14
-        val bandH = size.height / bands
-        for (b in 0 until bands step 2) {
-            drawRect(mint.pitchGrassStripe, Offset(0f, b * bandH), Size(size.width, bandH))
-        }
+        // Dark, understated pitch keeps the shirt numbers prominent.
+        drawRect(Color(0xFF15151F))
         // soft vignette light from the centre
         drawCircle(
             brush = androidx.compose.ui.graphics.Brush.radialGradient(
@@ -345,16 +330,16 @@ private fun PitchCanvas(progress: Float, modifier: Modifier = Modifier) {
         val seg = Path()
         paths.forEach { p ->
             if (progress >= 1f) {
-                drawPath(p, mint.pitchLine, style = Stroke(stroke, cap = StrokeCap.Round))
+                drawPath(p, pitchLine, style = Stroke(stroke, cap = StrokeCap.Round))
             } else {
                 measure.setPath(p, false)
                 seg.reset()
                 measure.getSegment(0f, measure.length * progress, seg, true)
-                drawPath(seg, mint.pitchLine, style = Stroke(stroke, cap = StrokeCap.Round))
+                drawPath(seg, pitchLine, style = Stroke(stroke, cap = StrokeCap.Round))
             }
         }
         // spots
-        val dotA = mint.pitchLine.copy(alpha = mint.pitchLine.alpha * progress)
+        val dotA = pitchLine.copy(alpha = pitchLine.alpha * progress)
         drawCircle(dotA, 3.dp.toPx(), Offset(cx, cy))
         drawCircle(dotA, 2.5.dp.toPx(), Offset(cx, t + fh * 0.105f))
         drawCircle(dotA, 2.5.dp.toPx(), Offset(cx, btm - fh * 0.105f))
@@ -378,29 +363,22 @@ private fun PlayerToken(
     from: Offset,
     progress: Float,
     ring: Color,
-    women: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val tokenSize = 40.dp
-    val tokenPx = with(LocalDensity.current) { tokenSize.toPx() }
+    val density = LocalDensity.current
+    val halfWidth = with(density) { 24.dp.toPx() }
+    val halfHeight = with(density) { 29.dp.toPx() }
     val selScale by animateFloatAsState(
         if (selected) 1.15f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "sel"
     )
     val p = progress
     val x = from.x + (target.x - from.x) * p
     val y = from.y + (target.y - from.y) * p
-    val photo = remember(player.id) { lineupPhotoUrl(player) }
-
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .layout { measurable, constraints ->
-                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                layout(constraints.maxWidth, constraints.maxHeight) {
-                    placeable.place((x - placeable.width / 2f).roundToInt(), (y - tokenPx / 2f).roundToInt())
-                }
-            }
+            .offset { IntOffset((x - halfWidth).roundToInt(), (y - halfHeight).roundToInt()) }
             .graphicsLayer {
                 alpha = p.coerceIn(0f, 1f)
                 val s = (0.4f + 0.6f * p) * selScale
@@ -408,72 +386,45 @@ private fun PlayerToken(
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.2f)
             }
             .bouncyClickable(pressedScale = 0.85f, onClick = onClick)
+            .semantics { contentDescription = "${player.name}, number ${player.jersey}${if (player.isCaptain) ", captain" else ""}" }
     ) {
-        Box {
-            Box(
-                Modifier
-                    .size(tokenSize)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE9ECE3))
-                    .border(2.dp, if (selected) ring else Color.White, CircleShape),
-                contentAlignment = Alignment.BottomCenter
-            ) {
-                // silhouette underneath; the photo (if any) loads on top of it
-                Icon(
-                    painterResource(if (women) com.example.mintline.R.drawable.ic_player_female else com.example.mintline.R.drawable.ic_player_male),
-                    contentDescription = null,
-                    tint = ring.copy(alpha = 0.85f),
-                    modifier = Modifier.size(tokenSize * 0.86f)
-                )
-                if (photo != null) {
-                    AsyncImage(
-                        model = photo,
-                        contentDescription = player.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.matchParentSize()
-                    )
+        Box(Modifier.size(width = 48.dp, height = 58.dp), contentAlignment = Alignment.TopCenter) {
+            Canvas(Modifier.fillMaxSize()) {
+                val shirt = Path().apply {
+                    moveTo(size.width * 0.29f, size.height * 0.06f)
+                    lineTo(size.width * 0.12f, size.height * 0.14f)
+                    lineTo(0f, size.height * 0.40f)
+                    lineTo(size.width * 0.20f, size.height * 0.45f)
+                    lineTo(size.width * 0.25f, size.height * 0.31f)
+                    lineTo(size.width * 0.25f, size.height * 0.96f)
+                    quadraticTo(size.width * 0.50f, size.height, size.width * 0.75f, size.height * 0.96f)
+                    lineTo(size.width * 0.75f, size.height * 0.31f)
+                    lineTo(size.width * 0.80f, size.height * 0.45f)
+                    lineTo(size.width, size.height * 0.40f)
+                    lineTo(size.width * 0.88f, size.height * 0.14f)
+                    lineTo(size.width * 0.71f, size.height * 0.06f)
+                    quadraticTo(size.width * 0.50f, size.height * 0.17f, size.width * 0.29f, size.height * 0.06f)
+                    close()
                 }
+                drawPath(shirt, Color(0xFFF5F5F3))
+                drawPath(shirt, if (selected) ring else Color(0xFFB8B8BE), style = Stroke(if (selected) 2.dp.toPx() else 0.7.dp.toPx()))
+                drawLine(Color(0xFFCCCCD0), Offset(size.width * 0.32f, size.height * 0.08f), Offset(size.width * 0.68f, size.height * 0.08f), 1.dp.toPx())
             }
-            // shirt number pill (top-left), captain badge (top-right)
-            Text(
-                player.jersey.ifBlank { "–" },
-                color = Color.White,
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = (-8).dp, y = 2.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0xE6101010))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 10.dp)) {
+                Text(
+                    surname(player.name).uppercase(),
+                    color = Color(0xFF383840), fontSize = 5.sp, lineHeight = 6.sp,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 28.dp)
+                )
+                Text(player.jersey.ifBlank { "–" }, color = Color(0xFF272730), fontSize = 21.sp,
+                    lineHeight = 23.sp, fontWeight = FontWeight.Medium)
+            }
             if (player.isCaptain) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-2).dp).size(13.dp)
-                        .clip(CircleShape).background(Mint.colors.gold).border(1.dp, Color.White, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("C", fontSize = 7.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3A2A00))
-                }
+                Text("C", color = Color(0xFF272730), fontSize = 6.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp))
             }
         }
-        // stem + dot like a pin on the grass
-        Box(Modifier.width(1.5.dp).height(7.dp).background(Color.White.copy(alpha = 0.8f)))
-        Box(Modifier.size(4.dp).clip(CircleShape).background(Color.White))
-        Spacer(Modifier.height(2.dp))
-        Text(
-            surname(player.name),
-            color = Color.White,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .widthIn(max = 64.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.Black.copy(alpha = 0.45f))
-                .padding(horizontal = 5.dp, vertical = 1.dp)
-        )
     }
 }
 

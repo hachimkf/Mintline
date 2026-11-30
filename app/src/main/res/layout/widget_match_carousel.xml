@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent">
+    <FrameLayout android:layout_width="300dp" android:layout_height="180dp" android:layout_gravity="center"
+        android:clipChildren="true" android:clipToPadding="true" android:background="@drawable/widget_frost_rim" android:clipToOutline="true">
+        <StackView android:id="@+id/widget_cards" android:layout_width="360dp" android:layout_height="230dp"
+            android:layout_marginTop="-50dp" android:loopViews="true" android:animateFirstView="false" />
+    </FrameLayout>
+    <TextView android:id="@+id/widget_no_matches" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="@drawable/widget_frost_rim" android:gravity="center" android:padding="20dp"
+        android:text="Pick favourite teams in Mintline to see their live or next match."
+        android:textColor="#FFFFFFFF" android:textSize="13sp" />
+</FrameLayout>

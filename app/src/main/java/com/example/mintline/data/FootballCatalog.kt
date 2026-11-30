@@ -22,6 +22,7 @@ data class LeagueInfo(
     /** "flag:xxx" uses the country's flag when ESPN has no competition logo. */
     val logoUrl: String get() = if (logoNumber.startsWith("flag:"))
         "https://a.espncdn.com/i/teamlogos/countries/500/${logoNumber.removePrefix("flag:")}.png"
+    else if (logoNumber.startsWith("https://")) logoNumber
     else "https://a.espncdn.com/i/leaguelogos/soccer/500/$logoNumber.png"
 }
 
@@ -75,6 +76,7 @@ object FootballCatalog {
         LeagueInfo("bel.1", "3901", "Belgian Pro League", "Belgium", "6", 36),
         LeagueInfo("eng.2", "3914", "Championship", "England", "24", 37),
         LeagueInfo("fifa.friendly", "3922", "International Friendlies", "World", "53", 38),
+        LeagueInfo("af.200", "af.200", "Botola Pro", "Morocco", "https://media.api-sports.io/football/leagues/200.png", 39),
         LeagueInfo("fifa.wwc", "795", "Women's World Cup", "World", "60", 40, isCup = true, isWomen = true),
         LeagueInfo("uefa.weuro", "17915", "Women's EURO", "Europe", "2381", 41, isCup = true, isWomen = true),
         LeagueInfo("uefa.wchampions", "19483", "Women's Champions League", "Europe", "2408", 42, isCup = true, isWomen = true),
@@ -156,7 +158,10 @@ object FootballCatalog {
     private fun nation(id: String, name: String, code: String) =
         TeamPick(id, name, "https://a.espncdn.com/i/teamlogos/countries/500/$code.png")
 
-    /** ESPN team ids, so favourites match live data directly. */
+    private fun botolaClub(id: String, name: String) =
+        TeamPick("af_$id", name, "https://media.api-sports.io/football/teams/$id.png")
+
+    /** Provider team ids, so favourites match live data directly. */
     val clubs: List<TeamPick> = listOf(
         club("86", "Real Madrid"),
         club("83", "Barcelona"),
@@ -179,6 +184,23 @@ object FootballCatalog {
         club("437", "FC Porto"),
         club("817", "Al Nassr"),
         club("20232", "Inter Miami"),
+        // Botola Pro 2026–27; API-Football supplies this league's matches.
+        botolaClub("969", "AS FAR"),
+        botolaClub("22218", "CODM Meknès"),
+        botolaClub("964", "Difaâ El Jadida"),
+        botolaClub("977", "FUS Rabat"),
+        botolaClub("973", "Hassania Agadir"),
+        botolaClub("974", "Ittihad Tanger"),
+        botolaClub("971", "Kawkab Marrakech"),
+        botolaClub("3453", "Maghreb Fès"),
+        botolaClub("965", "Moghreb Tétouan"),
+        botolaClub("976", "Raja Casablanca"),
+        botolaClub("3449", "Renaissance Zemamra"),
+        botolaClub("962", "RS Berkane"),
+        botolaClub("18753", "US Amal Tiznit"),
+        botolaClub("14806", "Union Touarga"),
+        botolaClub("968", "Wydad Casablanca"),
+        botolaClub("3458", "Wydad Témara"),
     )
 
     val nations: List<TeamPick> = listOf(
@@ -247,5 +269,6 @@ object FootballCatalog {
 
     /** Continent of a favourite team (clubs by their league country, nations by themselves). */
     fun teamContinent(espnId: String): String =
-        clubCountry[espnId]?.let { continentOf(it) } ?: continentOf(nations.firstOrNull { it.espnId == espnId }?.name)
+        if (clubs.any { it.espnId == espnId && it.espnId.startsWith("af_") }) "Africa"
+        else clubCountry[espnId]?.let { continentOf(it) } ?: continentOf(nations.firstOrNull { it.espnId == espnId }?.name)
 }

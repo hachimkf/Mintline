@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +56,8 @@ fun LeaguesScreen(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
+    var query by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf("") }
+    val filtered = competitions.filter { it.name.contains(query.trim(), true) || it.country.orEmpty().contains(query.trim(), true) }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = modifier.fillMaxSize(),
@@ -69,7 +72,13 @@ fun LeaguesScreen(
         item(span = { GridItemSpan(2) }) {
             ScreenTitle("Competitions", "Every league and cup you can follow")
         }
-        itemsIndexed(competitions, key = { _, c -> c.id }) { i, comp ->
+        item(span = { GridItemSpan(2) }) {
+            com.example.mintline.ui.components.ChoiceSearchField(query, { query = it }, "Search competitions")
+        }
+        if (filtered.isEmpty()) item(span = { GridItemSpan(2) }) {
+            Text("No competitions found", modifier = Modifier.padding(16.dp))
+        }
+        itemsIndexed(filtered, key = { _, c -> c.id }) { i, comp ->
             CompetitionTile(
                 competition = comp,
                 onClick = { onSelectLeague(comp.id) },

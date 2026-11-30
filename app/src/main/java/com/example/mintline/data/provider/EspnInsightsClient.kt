@@ -97,7 +97,13 @@ class EspnInsightsClient(
             val entries = standings?.optJSONArray("entries") ?: return null
             val rows = (0 until entries.length()).mapNotNull { i ->
                 val e = entries.getJSONObject(i)
-                val t = e.optJSONObject("team") ?: return@mapNotNull null
+                // Standings API gives a team object; match summaries give just the name plus "id".
+                val t = e.optJSONObject("team") ?: run {
+                    val nm = e.optString("team").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val id = e.optString("id")
+                    JSONObject().put("id", id).put("displayName", nm).put("shortDisplayName", nm)
+                        .put("logo", if (id.isNotBlank()) "https://a.espncdn.com/i/teamlogos/soccer/500/$id.png" else "")
+                }
                 val stats = mutableMapOf<String, String>()
                 e.optJSONArray("stats")?.let { arr ->
                     for (k in 0 until arr.length()) {
@@ -183,9 +189,16 @@ class EspnInsightsClient(
                 }
             }
 
-            val table = json.optJSONObject("standings")?.optJSONArray("groups")?.optJSONObject(0)?.let { g ->
+            // Pick the group that actually contains this match's teams (cups have many groups).
+            val teamIds = json.optJSONObject("header")?.optJSONArray("competitions")?.optJSONObject(0)
+                ?.optJSONArray("competitors")?.let { c -> (0 until c.length()).map { c.getJSONObject(it).optString("id") } }
+                .orEmpty().toSet() + listOfNotNull(homeTeamId)
+            val groups = json.optJSONObject("standings")?.optJSONArray("groups")
+            val parsed = (0 until (groups?.length() ?: 0)).mapNotNull { i ->
+                val g = groups!!.getJSONObject(i)
                 parseGroup(g.optString("header"), g.optJSONObject("standings"))
             }
+            val table = parsed.firstOrNull { g -> g.rows.any { it.row.team.id in teamIds } } ?: parsed.firstOrNull()
 
             val performers = mutableListOf<TopPerformer>()
             json.optJSONArray("leaders")?.let { teams ->

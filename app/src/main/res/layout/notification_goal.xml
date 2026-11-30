@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 2 of the goal alert: scorer revealed, ball resting in the net. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="64dp"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <FrameLayout android:layout_width="58dp" android:layout_height="58dp" android:background="@drawable/goal_pitch_bg">
+        <ImageView android:id="@+id/goal_crest" android:layout_width="38dp" android:layout_height="38dp" android:layout_gravity="center" android:scaleType="fitCenter"/>
+        <ViewFlipper android:layout_width="22dp" android:layout_height="22dp" android:layout_gravity="end|bottom" android:layout_margin="2dp"
+            android:autoStart="true" android:flipInterval="160">
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:rotation="0" android:src="@drawable/goal_ball"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:rotation="72" android:src="@drawable/goal_ball"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:rotation="144" android:src="@drawable/goal_ball"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:rotation="216" android:src="@drawable/goal_ball"/>
+            <ImageView android:layout_width="22dp" android:layout_height="22dp" android:rotation="288" android:src="@drawable/goal_ball"/>
+        </ViewFlipper>
+    </FrameLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+        <TextView android:id="@+id/goal_label" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/goal_badge_bg" android:paddingStart="8dp" android:paddingEnd="8dp" android:paddingTop="1dp" android:paddingBottom="1dp"
+            android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:letterSpacing="0.08"/>
+        <TextView android:id="@+id/goal_scorer" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+            android:maxLines="1" android:ellipsize="end"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Title" android:textSize="17sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/goal_line" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:maxLines="1" android:ellipsize="end" android:textAppearance="@style/TextAppearance.Compat.Notification.Info"/>
+    </LinearLayout>
+</LinearLayout>
