@@ -27,6 +27,8 @@ import com.example.mintline.ui.main.MainScreenViewModel
 class MainActivity : ComponentActivity() {
 
   private var initialMatchId by mutableStateOf<String?>(null)
+  private var openLineup by mutableStateOf(false)
+  private var initialLeague by mutableStateOf("all")
 
   private val requestPermissionLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission()
@@ -47,13 +49,15 @@ class MainActivity : ComponentActivity() {
     }
 
     initialMatchId = intent?.getStringExtra("nav_match_id")
+    openLineup = intent?.getBooleanExtra("nav_lineup", false) ?: false
+    initialLeague = intent?.getStringExtra("nav_league_id") ?: "all"
 
     setContent {
       val viewModel: MainScreenViewModel = viewModel()
       val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-      LaunchedEffect(initialMatchId) {
-        initialMatchId?.takeIf { it.isNotBlank() }?.let { viewModel.openMatchDetail(it) }
+      LaunchedEffect(initialMatchId, openLineup) {
+        initialMatchId?.takeIf { it.isNotBlank() }?.let { viewModel.openMatchDetail(it, initialLeague, openLineup) }
       }
 
       MintlineTheme(themeMode = state.themeMode, reducedMotion = state.reducedMotion) {
@@ -64,9 +68,16 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    MatchNotificationManager.restoreReminders(this)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
     initialMatchId = intent.getStringExtra("nav_match_id")
+    openLineup = intent.getBooleanExtra("nav_lineup", false)
+    initialLeague = intent.getStringExtra("nav_league_id") ?: "all"
   }
 }

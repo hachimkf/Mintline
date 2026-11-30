@@ -79,6 +79,7 @@ fun SettingsScreen(
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -177,10 +178,24 @@ fun SettingsScreen(
             ToggleRow(
                 icon = Icons.Default.Notifications,
                 title = "Match reminders",
-                subtitle = "Kickoff alerts and favorite team updates",
+                subtitle = "15-minute alerts, lineup check and kickoff countdown",
                 checked = matchNotificationsEnabled,
                 onChange = onToggleMatchNotifications
             )
+        }
+
+        if (matchNotificationsEnabled && android.os.Build.VERSION.SDK_INT >= 31) {
+            item {
+                Text(
+                    "Precise reminder timing · Allow alarms & reminders",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.primary,
+                    modifier = Modifier.fillMaxWidth().bouncyClickable {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                            android.net.Uri.parse("package:${context.packageName}")))
+                    }.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
         }
 
         item { SectionHeader("Your data", Modifier.padding(top = 8.dp)) }

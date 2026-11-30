@@ -60,6 +60,7 @@ data class MintlineUiState(
     val reducedMotion: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val selectedMatchDetail: MatchDetail? = null,
+    val showLineupsOnOpen: Boolean = false,
     val isLoadingDetail: Boolean = false,
     val favoriteTeamIds: Set<String> = emptySet(),
     val showOnboarding: Boolean = false,
@@ -244,6 +245,7 @@ class MainScreenViewModel(
         }
 
         viewModelScope.launch {
+            var reminderTeams: Set<String>? = null
             repository.favorites.collect { favs ->
                 // Re-map favorite flags
                 _uiState.update { state ->
@@ -266,6 +268,10 @@ class MainScreenViewModel(
                         selectedMatchDetail = updatedDetail,
                         favoriteTeamIds = favs.teamIds
                     )
+                }
+                if (reminderTeams != favs.teamIds) {
+                    reminderTeams = favs.teamIds
+                    com.example.mintline.notifications.FavoriteKickoffReminders.sync(getApplication())
                 }
             }
         }
@@ -316,8 +322,11 @@ class MainScreenViewModel(
 
     fun setMatchNotifications(enabled: Boolean) {
         prefs.edit().putBoolean("match_notifications", enabled).apply()
-        if (!enabled) LiveMatchService.stopAll(getApplication()) else followFavoriteLiveMatches()
         _uiState.update { it.copy(matchNotificationsEnabled = enabled) }
+        if (!enabled) LiveMatchService.stopAll(getApplication()) else {
+            followFavoriteLiveMatches()
+            viewModelScope.launch { com.example.mintline.notifications.FavoriteKickoffReminders.sync(getApplication()) }
+        }
     }
 
     fun selectTab(tab: MintlineTab) {
@@ -457,9 +466,9 @@ class MainScreenViewModel(
         }
     }
 
-    fun openMatchDetail(matchId: String, leagueId: String = "all") {
+    fun openMatchDetail(matchId: String, leagueId: String = "all", lineups: Boolean = false) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingDetail = true) }
+            _uiState.update { it.copy(isLoadingDetail = true, showLineupsOnOpen = lineups) }
             val res = repository.getMatchDetail(matchId, leagueId)
             _uiState.update {
                 val favIds = repository.favorites.value.matchIds

@@ -149,6 +149,9 @@ class DefaultFootballDataRepository(
             val enriched = list.map { m ->
                 m.copy(isFavorite = favs.matchIds.contains(m.id) || favs.teamIds.contains(m.homeTeam.id) || favs.teamIds.contains(m.awayTeam.id))
             }
+            if (com.example.mintline.notifications.LiveMatchService.alertsEnabled(context)) {
+                enriched.filter { it.isFavorite }.forEach { MatchNotificationManager.scheduleMatchReminder(context, it) }
+            }
             MintlineWidgetProvider.updateAllWidgets(context, enriched)
             Result.success(enriched)
         } else {

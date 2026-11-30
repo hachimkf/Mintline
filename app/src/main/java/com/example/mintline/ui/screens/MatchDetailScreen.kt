@@ -108,8 +108,9 @@ fun MatchDetailScreen(
     modifier: Modifier = Modifier,
     onOpenPlayer: (lineupId: String, name: String, team: String?) -> Unit = { _, _, _ -> },
     bracket: com.example.mintline.model.Bracket? = null,
+    openLineups: Boolean = false,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(DetailTab.EVENTS) }
+    var selectedTab by rememberSaveable(detail.match.id, openLineups) { mutableStateOf(if (openLineups) DetailTab.LINEUPS else DetailTab.EVENTS) }
     val match = detail.match
     val scheme = MaterialTheme.colorScheme
     val mint = Mint.colors

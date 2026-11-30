@@ -270,7 +270,8 @@ fun MainScreen(
                         onBack = viewModel::closeMatchDetail,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onOpenPlayer = viewModel::openPlayer,
-                        bracket = state.detailBracket
+                        bracket = state.detailBracket,
+                        openLineups = state.showLineupsOnOpen
                     )
                 }
             }

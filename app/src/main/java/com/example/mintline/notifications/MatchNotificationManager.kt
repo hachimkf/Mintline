@@ -29,6 +29,10 @@ object MatchNotificationManager {
     const val EXTRA_AWAY_TEAM = "extra_away_team"
     const val EXTRA_LEAGUE_NAME = "extra_league_name"
     const val EXTRA_KICKOFF_TIME = "extra_kickoff_time"
+    const val EXTRA_KICKOFF_MILLIS = "extra_kickoff_millis"
+    const val EXTRA_HOME_ID = "extra_home_id"
+    const val EXTRA_AWAY_ID = "extra_away_id"
+    const val EXTRA_LEAGUE_ID = "extra_league_id"
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -55,13 +59,12 @@ object MatchNotificationManager {
         minutesBefore: Int = 15
     ) {
         val kickoffMillis = TimeZoneManager.getKickoffEpochMillis(match.dateIso) ?: return
-        val reminderMillis = kickoffMillis - (minutesBefore * 60 * 1000L)
         val now = System.currentTimeMillis()
 
-        // Don't schedule reminders in the past
-        if (reminderMillis <= now) return
+        if (match.status != com.example.mintline.model.MatchStatus.SCHEDULED) return
+        val reminders = context.getSharedPreferences("mintline_reminders", Context.MODE_PRIVATE)
+        val reminderMillis = kickoffReminderAt(kickoffMillis, now, reminders.getLong("sent_${match.id}", 0), minutesBefore) ?: return
 
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, MatchAlarmReceiver::class.java).apply {
             action = ACTION_MATCH_REMINDER
             putExtra(EXTRA_MATCH_ID, match.id)
@@ -69,11 +72,22 @@ object MatchNotificationManager {
             putExtra(EXTRA_AWAY_TEAM, match.awayTeam.name)
             putExtra(EXTRA_LEAGUE_NAME, match.leagueName)
             putExtra(EXTRA_KICKOFF_TIME, match.kickoffFormatted)
+            putExtra(EXTRA_KICKOFF_MILLIS, kickoffMillis)
+            putExtra(EXTRA_HOME_ID, match.homeTeam.id)
+            putExtra(EXTRA_AWAY_ID, match.awayTeam.id)
+            putExtra(EXTRA_LEAGUE_ID, match.leagueId)
         }
 
+        reminders.edit().putString("alarm_${match.id}", intent.toUri(Intent.URI_INTENT_SCHEME)).apply()
+        // If favourites are chosen inside the 15-minute window, remind immediately once.
+        setReminderAlarm(context, intent, match.id, reminderMillis)
+    }
+
+    private fun setReminderAlarm(context: Context, intent: Intent, matchId: String, reminderMillis: Long) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            match.id.hashCode(),
+            matchId.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -96,10 +110,24 @@ object MatchNotificationManager {
         }
     }
 
+    fun restoreReminders(context: Context) {
+        if (!LiveMatchService.alertsEnabled(context)) return
+        val prefs = context.getSharedPreferences("mintline_reminders", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        prefs.all.filterKeys { it.startsWith("alarm_") }.forEach { (key, value) ->
+            val intent = runCatching { Intent.parseUri(value as String, Intent.URI_INTENT_SCHEME) }.getOrNull()
+            val kickoff = intent?.getLongExtra(EXTRA_KICKOFF_MILLIS, 0) ?: 0
+            if (intent != null && kickoff > now) {
+                setReminderAlarm(context, intent, key.removePrefix("alarm_"), maxOf(kickoff - 15 * 60_000, now + 1000))
+            } else prefs.edit().remove(key).apply()
+        }
+    }
+
     /**
      * Cancels a scheduled kickoff reminder for a match.
      */
     fun cancelMatchReminder(context: Context, matchId: String) {
+        context.getSharedPreferences("mintline_reminders", Context.MODE_PRIVATE).edit().remove("alarm_$matchId").apply()
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, MatchAlarmReceiver::class.java).apply {
             action = ACTION_MATCH_REMINDER
@@ -125,13 +153,17 @@ object MatchNotificationManager {
         homeTeam: String,
         awayTeam: String,
         leagueName: String,
-        kickoffTime: String
+        kickoffTime: String,
+        kickoffMillis: Long = 0,
+        leagueId: String = "all",
     ) {
         createNotificationChannel(context)
 
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("nav_match_id", matchId)
+            putExtra("nav_lineup", true)
+            putExtra("nav_league_id", leagueId)
         }
 
         val pendingIntent = PendingIntent.getActivity(
@@ -141,10 +173,17 @@ object MatchNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val left = ((kickoffMillis - System.currentTimeMillis()) / 60_000.0).let { kotlin.math.ceil(it).toInt().coerceAtLeast(1) }
+        val countdown = if (kickoffMillis > 0) "$left minutes until kickoff" else "Kickoff at $kickoffTime"
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("⚽ $homeTeam vs $awayTeam")
-            .setContentText("Kickoff at $kickoffTime • $leagueName")
+            .setContentText("$countdown · Check line-ups")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$countdown · $leagueName\nKickoff at $kickoffTime. Check your team's starting line-up."))
+            .setWhen(kickoffMillis.takeIf { it > 0 } ?: System.currentTimeMillis())
+            .setUsesChronometer(kickoffMillis > 0)
+            .setChronometerCountDown(true)
+            .addAction(0, "Check line-ups", pendingIntent)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
