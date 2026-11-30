@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.mintline"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.9.1"
+        versionCode = 12
+        versionName = "1.9.2"
 
         // Mintline API-Football proxy (see proxy/README.md). Set mintline.proxyUrl in
         // local.properties or as a Gradle property; empty disables Arab/African leagues.

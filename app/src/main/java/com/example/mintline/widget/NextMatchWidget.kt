@@ -7,20 +7,21 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Bundle
 import android.os.SystemClock
-import android.view.View
 import android.widget.RemoteViews
-import android.widget.RemoteViewsService
 import com.example.mintline.MainActivity
 import com.example.mintline.R
 import com.example.mintline.data.FootballCatalog
 import com.example.mintline.data.provider.ApiSportsClient
+import com.example.mintline.data.timezone.TimeZoneManager
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
@@ -30,75 +31,183 @@ import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.time.ZoneId
+import java.util.TimeZone
 
-/** A real swipeable collection; Android may defer the minute refresh while asleep. */
+/** Native, size-aware scorecard. Every control has a real action; no animated stack. */
 class NextMatchWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            val pending = goAsync()
-            WidgetData.scope.launch {
-                try {
-                    ids.forEach { id ->
-                        val factory = MatchFactory(context.applicationContext, id)
-                        factory.onDataSetChanged()
-                        val views = baseViews(context, id)
-                        val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
-                        factory.entries.forEach { (key, card) -> items.addItem(key.hashCode().toLong(), card) }
-                        views.setRemoteAdapter(R.id.widget_cards, items.build())
-                        manager.updateAppWidget(id, views)
-                    }
-                } finally { pending.finish() }
-            }
-        } else {
-            ids.forEach { manager.updateAppWidget(it, baseViews(context, it)) }
-            manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_cards)
-        }
-        schedule(context)
+        refresh(context, ids, false)
     }
 
-    private fun baseViews(context: Context, id: Int): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_match_carousel)
-        if (android.os.Build.VERSION.SDK_INT < 31) {
-            val adapter = Intent(context, MatchWidgetService::class.java).apply {
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                data = Uri.parse("mintline://widget/$id")
-            }
-            views.setRemoteAdapter(R.id.widget_cards, adapter)
-        }
-        views.setEmptyView(R.id.widget_cards, R.id.widget_no_matches)
-        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        views.setPendingIntentTemplate(R.id.widget_cards, PendingIntent.getActivity(context, id, open,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE))
-        views.setOnClickPendingIntent(R.id.widget_root, WidgetData.openAppIntent(context))
-        return views
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        render(context, id)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        val manager = AppWidgetManager.getInstance(context)
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == REFRESH) {
-            val active = ids(context)
-            if (active.isEmpty()) { onDisabled(context); return }
-            onUpdate(context, manager, active)
+        when (intent.action) {
+            PAGE -> {
+                val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+                if (id !in ids(context)) return
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                    .putString("selected_$id", intent.getStringExtra("match")).apply()
+                render(context, id)
+            }
+            REFRESH, Intent.ACTION_BOOT_COMPLETED -> refresh(context, ids(context), intent.getBooleanExtra("force", false))
+        }
+    }
+
+    private fun refresh(ctx: Context, ids: IntArray, force: Boolean) {
+        if (ids.isEmpty()) return
+        val pending = goAsync()
+        // Show cached scores immediately; network work never blocks page taps or resizing.
+        ids.forEach { render(ctx, it) }
+        WidgetData.scope.launch {
+            try {
+                runCatching {
+                    val loader = MatchWidgetDataLoader(ctx.applicationContext, force)
+                    val events = loader.load()
+                    events.forEach { e ->
+                        WidgetData.sides(e)?.let { (h, a) ->
+                            cacheCrest(ctx, h.logo); cacheCrest(ctx, a.logo)
+                        }
+                    }
+                    synchronized(CACHE_LOCK) {
+                        runCatching { File(ctx.cacheDir, CACHE).writeText(JSONArray(events).toString()) }
+                    }
+                    ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putLong("checked", loader.staleSince ?: System.currentTimeMillis())
+                        .putBoolean("stale", loader.staleSince != null).apply()
+                    ids.forEach { render(ctx, it) }
+                }
+            } finally { pending.finish() }
+        }
+        runCatching {
+            ctx.getSystemService(AlarmManager::class.java).setInexactRepeating(
+                AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 60_000, 60_000, refreshIntent(ctx, false))
         }
     }
 
     override fun onDisabled(context: Context) {
-        context.getSystemService(AlarmManager::class.java).cancel(refreshIntent(context))
+        context.getSystemService(AlarmManager::class.java).cancel(refreshIntent(context, false))
     }
 
-    private fun schedule(ctx: Context) {
-        ctx.getSystemService(AlarmManager::class.java).setInexactRepeating(
-            AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 60_000, 60_000, refreshIntent(ctx))
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        val editor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        appWidgetIds.forEach { editor.remove("selected_$it") }; editor.apply()
     }
 
     companion object {
+        private const val PREFS = "mintline_widget"
+        private const val CACHE = "match_widget_events.json"
+        private val CACHE_LOCK = Any()
+        private const val PAGE = "com.example.mintline.widget.PAGE"
         private const val REFRESH = "com.example.mintline.widget.REFRESH"
         private fun ids(ctx: Context) = AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, NextMatchWidget::class.java))
-        private fun refreshIntent(ctx: Context) = PendingIntent.getBroadcast(ctx, 0,
-            Intent(ctx, NextMatchWidget::class.java).setAction(REFRESH), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        private fun refreshIntent(ctx: Context, force: Boolean) = PendingIntent.getBroadcast(ctx, if (force) 1 else 0,
+            Intent(ctx, NextMatchWidget::class.java).setAction(REFRESH).putExtra("force", force),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
+        private fun crestFile(ctx: Context, url: String) = File(ctx.cacheDir,
+            "widget_crest_" + MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) } + ".png")
+        private fun cacheCrest(ctx: Context, url: String?) {
+            if (url.isNullOrBlank()) return
+            val file = crestFile(ctx, url)
+            if (file.exists()) return
+            runCatching {
+                WidgetData.bitmap(url)?.let { bitmap -> file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            }
+        }
+        private fun crest(ctx: Context, url: String?): Bitmap? = url?.takeIf { it.isNotBlank() }?.let {
+            runCatching { BitmapFactory.decodeFile(crestFile(ctx, it).path) }.getOrNull()
+        }
+
+        private fun render(ctx: Context, id: Int) {
+            runCatching { renderSafe(ctx, id) }
+        }
+
+        private fun renderSafe(ctx: Context, id: Int) {
+            val manager = AppWidgetManager.getInstance(ctx)
+            val options = manager.getAppWidgetOptions(id)
+            val landscape = ctx.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val width = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 160)
+            val height = options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+            val layout = when (widgetLayout(width, height)) {
+                WidgetLayout.SHORT -> R.layout.widget_score_short
+                WidgetLayout.WIDE -> R.layout.widget_score_wide
+                WidgetLayout.COMPACT -> R.layout.widget_score_compact
+            }
+            val views = RemoteViews(ctx.packageName, layout)
+            views.setOnClickPendingIntent(R.id.widget_root, WidgetData.openAppIntent(ctx))
+            views.setOnClickPendingIntent(R.id.widget_refresh, refreshIntent(ctx, true))
+            val events = synchronized(CACHE_LOCK) {
+                runCatching {
+                    val a = JSONArray(File(ctx.cacheDir, CACHE).readText())
+                    (0 until a.length()).map { a.getJSONObject(it) }
+                }.getOrDefault(emptyList())
+            }
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val selected = prefs.getString("selected_$id", null)
+            val index = events.indexOfFirst { it.optString("id") == selected }.coerceAtLeast(0)
+            val event = events.getOrNull(index)
+            if (event != null) bind(ctx, views, event, index, events, id, width, height)
+            else {
+                views.setTextViewText(R.id.nm_status, "No fixtures · tap to choose teams")
+                views.setTextViewText(R.id.nm_home, "Your team")
+                views.setTextViewText(R.id.nm_away, "Next match")
+                views.setTextViewText(R.id.nm_home_score, "–")
+                views.setTextViewText(R.id.nm_away_score, "–")
+                views.removeAllViews(R.id.widget_pages)
+            }
+            manager.updateAppWidget(id, views)
+        }
+
+        private fun bind(ctx: Context, views: RemoteViews, event: JSONObject, index: Int, events: List<JSONObject>, widgetId: Int, width: Int, height: Int) {
+            val (home, away) = WidgetData.sides(event) ?: return
+            val status = event.optJSONArray("competitions")?.optJSONObject(0)?.optJSONObject("status")
+            val live = status?.optJSONObject("type")?.optString("state") == "in"
+            val clock = status?.optString("displayClock").orEmpty().ifBlank { "Live" }
+            val kickoff = WidgetData.parseIso(event.optString("date"))?.time
+            val zone = TimeZoneManager(ctx).timeZone.value
+            val date = kickoff?.let { SimpleDateFormat("EEE HH:mm", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone(zone.id) }.format(Date(it)) }.orEmpty()
+            val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val cached = prefs.getBoolean("stale", false)
+            views.setTextViewText(R.id.nm_status, if (live) "${if (cached) "Cached" else "● LIVE"} · $clock" else date)
+            views.setTextColor(R.id.nm_status, if (live && !cached) 0xFFB8F3C4.toInt() else 0xFFBBC6D4.toInt())
+            views.setTextViewText(R.id.nm_home, home.name)
+            views.setTextViewText(R.id.nm_away, away.name)
+            views.setContentDescription(R.id.widget_match, "${home.name} versus ${away.name}. Open match details")
+            if (height < 115 && width < 180) {
+                views.setViewVisibility(R.id.nm_home, android.view.View.GONE)
+                views.setViewVisibility(R.id.nm_away, android.view.View.GONE)
+                views.setTextViewText(R.id.nm_status, if (live) clock else date.substringAfter(' '))
+            }
+            views.setTextViewText(R.id.nm_home_score, if (live) home.score ?: "–" else "–")
+            views.setTextViewText(R.id.nm_away_score, if (live) away.score ?: "–" else "–")
+            crest(ctx, home.logo)?.let { views.setImageViewBitmap(R.id.nm_home_logo, it) }
+            crest(ctx, away.logo)?.let { views.setImageViewBitmap(R.id.nm_away_logo, it) }
+            val slug = event.optJSONObject("league")?.optString("slug").orEmpty()
+            val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("nav_match_id", event.optString("id")).putExtra("nav_league_id", slug.ifBlank { "all" })
+            val pending = PendingIntent.getActivity(ctx, ("widget$widgetId:" + event.optString("id")).hashCode(), open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            views.setOnClickPendingIntent(R.id.widget_match, pending)
+            views.removeAllViews(R.id.widget_pages)
+            val visibleDots = ((width - if (height < 115) 70 else 24) / 20).coerceIn(2, 7)
+            val start = (index - visibleDots / 2).coerceIn(0, (events.size - visibleDots).coerceAtLeast(0))
+            events.drop(start).take(visibleDots).forEachIndexed { offset, e ->
+                val position = start + offset
+                val dot = RemoteViews(ctx.packageName, R.layout.widget_page_dot)
+                dot.setTextViewText(R.id.widget_dot, if (position == index) "●" else "•")
+                dot.setTextColor(R.id.widget_dot, if (position == index) 0xFFF1F6FF.toInt() else 0xFF637286.toInt())
+                dot.setContentDescription(R.id.widget_dot, "Show match ${position + 1} of ${events.size}")
+                val page = Intent(ctx, NextMatchWidget::class.java).setAction(PAGE)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId).putExtra("match", e.optString("id"))
+                dot.setOnClickPendingIntent(R.id.widget_dot, PendingIntent.getBroadcast(ctx, ("$widgetId:" + e.optString("id")).hashCode(), page,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                views.addView(R.id.widget_pages, dot)
+            }
+        }
     }
 }
 
@@ -114,21 +223,15 @@ internal fun selectWidgetEvents(events: List<JSONObject>, favorites: Set<String>
     return selectWidgetMatches(candidates, favorites, now).mapNotNull { byId[it.id] }
 }
 
-class MatchWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = MatchFactory(applicationContext,
-        intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID))
-}
-
-private class MatchFactory(private val ctx: Context, private val widgetId: Int) : RemoteViewsService.RemoteViewsFactory {
-    var entries = emptyList<Pair<String, RemoteViews>>()
-        private set
+private class MatchWidgetDataLoader(private val ctx: Context, private val force: Boolean = false) {
     private val gate = Semaphore(4)
-    private var staleSince: Long? = null
+    var staleSince: Long? = null
+        private set
     private fun fetch(url: String, ttl: Long): JSONObject? {
         val key = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
         val file = File(ctx.cacheDir, "widget_$key.json")
         if (file.exists() && System.currentTimeMillis() - file.lastModified() < ttl) return runCatching { JSONObject(file.readText()) }.getOrNull()
-        return WidgetData.json(url)?.also { file.writeText(it.toString()) }
+        return WidgetData.json(url)?.also { runCatching { file.writeText(it.toString()) } }
             ?: if (file.exists()) {
                 staleSince = minOf(staleSince ?: Long.MAX_VALUE, file.lastModified())
                 runCatching { JSONObject(file.readText()) }.getOrNull()
@@ -136,11 +239,11 @@ private class MatchFactory(private val ctx: Context, private val widgetId: Int) 
     }
     private fun events(j: JSONObject?): List<JSONObject> = j?.optJSONArray("events")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) } }.orEmpty()
 
-    override fun onDataSetChanged() = runBlocking {
+    suspend fun load(): List<JSONObject> {
         staleSince = null
         val favorites = WidgetData.favoriteTeamIds(ctx)
         val now = System.currentTimeMillis()
-        val board = fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard", 30_000)
+        val board = fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard", if (force) 0 else 30_000)
         val live = events(board).onEach { e ->
             val slug = FootballCatalog.leagueByEspnId(Regex("~l:(\\d+)").find(e.optString("uid"))?.groupValues?.get(1))?.slug
             if (slug != null) e.put("league", JSONObject().put("slug", slug))
@@ -151,7 +254,7 @@ private class MatchFactory(private val ctx: Context, private val widgetId: Int) 
             } }.awaitAll().flatten()
         }
         val api = ApiSportsClient(ctx)
-        val zone = ZoneId.systemDefault()
+        val zone = TimeZoneManager(ctx).timeZone.value
         val extra = if (favorites.any { it.startsWith("af_") }) {
             val today = api.fetchFixtures(null, zone).getOrDefault(emptyList())
             today.filter { it.homeTeam.id in favorites || it.awayTeam.id in favorites } +
@@ -167,43 +270,6 @@ private class MatchFactory(private val ctx: Context, private val widgetId: Int) 
                         .put("displayClock", m.minute?.let { "$it'" } ?: "LIVE"))
                     .put("competitors", JSONArray().put(side(m.homeTeam, m.homeScore, "home")).put(side(m.awayTeam, m.awayScore, "away")))))
         }
-        val selected = selectWidgetEvents(live + schedules + apiEvents, favorites, now)
-        entries = selected.mapIndexedNotNull { index, event ->
-            card(event, now, index, selected.size)?.let { event.optString("id") to it }
-        }
+        return selectWidgetEvents(live + schedules + apiEvents, favorites, now)
     }
-
-    private fun card(event: JSONObject, now: Long, index: Int, count: Int): RemoteViews? {
-        val (home, away) = WidgetData.sides(event) ?: return null
-        val comp = event.optJSONArray("competitions")?.optJSONObject(0) ?: return null
-        val live = comp.optJSONObject("status")?.optJSONObject("type")?.optString("state") == "in"
-        val league = FootballCatalog.leagueBySlug(event.optJSONObject("league")?.optString("slug"))
-        val kickoff = WidgetData.parseIso(event.optString("date"))?.time ?: now
-        return RemoteViews(ctx.packageName, R.layout.widget_next_match).apply {
-            setTextViewText(R.id.nm_title, if (live) "● LIVE" else "Next")
-            setTextViewText(R.id.nm_home, home.name); setTextViewText(R.id.nm_away, away.name)
-            setTextViewText(R.id.nm_time, if (live) "${home.score ?: "–"} - ${away.score ?: "–"}" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(kickoff)))
-            setTextViewText(R.id.nm_date, if (live) "Live score" else SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(kickoff)))
-            setTextViewText(R.id.nm_league, league?.name ?: event.optJSONObject("league")?.optString("name").orEmpty())
-            setTextViewText(R.id.nm_venue, comp.optJSONObject("venue")?.optString("fullName").orEmpty())
-            setTextViewText(R.id.nm_minute, if (live) comp.optJSONObject("status")?.optString("displayClock").orEmpty() else SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(kickoff)))
-            setTextViewText(R.id.nm_dots, (0 until count.coerceAtMost(14)).joinToString(" ") { if (it == index % 14) "●" else "·" })
-            setTextViewText(R.id.nm_updated, "${if (staleSince != null) "Cached" else "Updated"} ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(staleSince ?: now))}")
-            val homeLogo = WidgetData.bitmap(home.logo)
-            val awayLogo = WidgetData.bitmap(away.logo)
-            homeLogo?.let { setImageViewBitmap(R.id.nm_home_logo, it) }
-            awayLogo?.let { setImageViewBitmap(R.id.nm_away_logo, it) }
-            setImageViewBitmap(R.id.nm_frost, frostedBackground(homeLogo, awayLogo))
-            WidgetData.bitmap(league?.logoUrl)?.let { setImageViewBitmap(R.id.nm_league_logo, it) }
-            setOnClickFillInIntent(R.id.widget_root, Intent().putExtra("nav_match_id", event.optString("id")))
-        }
-    }
-    override fun onCreate() {}
-    override fun onDestroy() { entries = emptyList() }
-    override fun getCount() = entries.size
-    override fun getViewAt(position: Int): RemoteViews? = entries.getOrNull(position)?.second
-    override fun getLoadingView(): RemoteViews? = null
-    override fun getViewTypeCount() = 1
-    override fun getItemId(position: Int) = position.toLong()
-    override fun hasStableIds() = false
 }
