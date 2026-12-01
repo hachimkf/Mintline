@@ -42,6 +42,8 @@ class LiveMatchService : Service() {
     private val followed = linkedMapOf<String, String>() // eventId -> league slug ("all" if unknown)
     private val lastScores = mutableMapOf<String, Pair<Int, Int>>()
     private val crestCache = mutableMapOf<String, Bitmap?>()
+    /** Goals posted before ESPN named the scorer: (homeScored, re-post with the name). */
+    private val pendingScorer = mutableMapOf<String, Pair<Boolean, (String) -> Unit>>()
     private var loop: Job? = null
     private var ticks = 0
 
@@ -107,6 +109,9 @@ class LiveMatchService : Service() {
             if (hs > ph || aw > pa) postGoal(id, home.name, away.name, hs, aw, scorerFor(json, hs > ph), if (hs > ph) home.name else away.name, clock, crest(if (hs > ph) home.logo else away.logo))
         }
         lastScores[id] = hs to aw
+        pendingScorer[id]?.let { (homeScored, repost) ->
+            scorerFor(json, homeScored)?.let { name -> pendingScorer.remove(id); repost(name) }
+        }
 
         val minute = Regex("""(\d+)""").find(clock)?.value?.toIntOrNull() ?: 0
         val finished = state == "post"
@@ -190,16 +195,21 @@ class LiveMatchService : Service() {
             .setAutoCancel(true)
             .setContentIntent(openMatch(id))
         runCatching { NotificationManagerCompat.from(this).notify(nid, builder(anim).build()) }
-        scope.launch {
-            delay(1_300)
-            val reveal = RemoteViews(packageName, R.layout.notification_goal).apply {
+        fun reveal(name: String?) {
+            val v = RemoteViews(packageName, R.layout.notification_goal).apply {
                 setTextViewText(R.id.goal_label, if (clock.isNotBlank()) "GOAL · ${clock.trim()}" else "GOAL")
-                setTextViewText(R.id.goal_scorer, scorer ?: team)
-                setTextViewText(R.id.goal_line, line)
+                setTextViewText(R.id.goal_scorer, name ?: team)
+                setTextViewText(R.id.goal_line, if (name != null) "$team · $line" else line)
                 crest?.let { setImageViewBitmap(R.id.goal_crest, it) }
             }
-            runCatching { NotificationManagerCompat.from(this@LiveMatchService).notify(nid, builder(reveal).setOnlyAlertOnce(true).build()) }
+            runCatching {
+                NotificationManagerCompat.from(this@LiveMatchService).notify(nid,
+                    builder(v).setContentText(line + (name?.let { " · $it" } ?: "")).setOnlyAlertOnce(true).build())
+            }
         }
+        scope.launch { delay(1_300); reveal(scorer) }
+        // ESPN often names the scorer a poll or two later: fill it in silently when it arrives.
+        if (scorer == null) pendingScorer[id] = (team == home) to { name: String -> reveal(name) }
     }
 
     private fun crest(url: String?): Bitmap? = url?.let { crestCache.getOrPut(it) { WidgetData.bitmap(it) } }

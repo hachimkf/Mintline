@@ -177,7 +177,7 @@ class DefaultFootballDataRepository(
 
     override suspend fun getMatchDetail(matchId: String, leagueId: String): Result<MatchDetail> {
         if (matchId.startsWith("s365_")) return scores365.fetchDetail(matchId, timeZoneManager.timeZone.value)
-        if (matchId.startsWith("af_") && apiSports.isEnabled) return apiSports.fetchDetail(matchId, timeZoneManager.timeZone.value)
+        if (matchId.startsWith("af_") && apiSports.isEnabled) return apiSports.fetchDetail(matchId, timeZoneManager.timeZone.value).map { withFallbackTable(it) }
         if (_activeProvider.value == DataProviderType.DEMO_MODE || matchId.startsWith("m_")) {
             return Result.success(DemoDataProvider.getDemoMatchDetail(matchId))
         }
@@ -227,15 +227,47 @@ class DefaultFootballDataRepository(
     private val scores365 = com.example.mintline.data.provider.Scores365Client()
     private val apiSports = com.example.mintline.data.provider.ApiSportsClient(context)
 
-    override suspend fun getLeagueTables(leagueId: String) = insightsClient.fetchStandings(leagueId)
+    override suspend fun getLeagueTables(leagueId: String): Result<List<com.example.mintline.model.StandingGroup>> {
+        val af = leagueId.afId() ?: return insightsClient.fetchStandings(leagueId)
+        apiSports.leagueTables(af).getOrNull()?.takeIf { it.isNotEmpty() }?.let { return Result.success(it) }
+        // Free API-Football plans can't read the current season: use 365Scores' table instead.
+        return AF_TO_365[af]?.let { scores365.standings(it) } ?: Result.success(emptyList())
+    }
 
-    override suspend fun getLeagueLeaders(leagueId: String) = insightsClient.fetchLeaders(leagueId)
+    override suspend fun getLeagueLeaders(leagueId: String) =
+        leagueId.afId()?.let { apiSports.leaders(it) } ?: insightsClient.fetchLeaders(leagueId)
+
+    private fun String.afId(): Int? = if (startsWith("af.") && apiSports.isEnabled) removePrefix("af.").toIntOrNull() else null
 
     /** Knockout draw from 365Scores, matched to our league by name (free, no quota). */
     override suspend fun getBracket(leagueId: String, leagueName: String): Result<com.example.mintline.model.Bracket?> {
+        leagueId.afId()?.let { id ->
+            apiSports.bracket(id).getOrNull()?.let { return Result.success(it) }
+            AF_TO_365[id]?.let { return scores365.bracket(it) }
+        }
         val compId = if (leagueId.startsWith("s365.")) leagueId.removePrefix("s365.").toIntOrNull()
         else BRACKET_IDS[leagueId] ?: scores365.competitionIdFor(FootballCatalog.leagueBySlug(leagueId)?.name ?: leagueName.substringBefore(" · "))
         return compId?.let { scores365.bracket(it) } ?: Result.success(null)
+    }
+
+    /** API-Football league → 365Scores competition, for tables/draws the free plan can't read. */
+    private val AF_TO_365 = mapOf(587 to 5582, 950 to 6085, 19 to 6265, 14 to 6297, 914 to 6136, 200 to 557, 36 to 588, 850 to 322)
+
+    /** Adds a 365Scores table to an API-Football match when API-Football had none, mapped onto the match's team IDs. */
+    private suspend fun withFallbackTable(d: MatchDetail): MatchDetail {
+        if (d.insights?.table != null) return d
+        val cid = d.match.leagueId.afId()?.let { AF_TO_365[it] } ?: return d
+        fun norm(n: String) = n.lowercase().replace("(w)", "").filter { it.isLetterOrDigit() }
+        val home = norm(d.match.homeTeam.name); val away = norm(d.match.awayTeam.name)
+        val group = scores365.standings(cid).getOrNull()?.firstOrNull { g -> g.rows.any { norm(it.row.team.name).let { n -> n == home || n == away } } } ?: return d
+        val mapped = group.copy(rows = group.rows.map { r ->
+            when (norm(r.row.team.name)) {
+                home -> r.copy(row = r.row.copy(team = r.row.team.copy(id = d.match.homeTeam.id)))
+                away -> r.copy(row = r.row.copy(team = r.row.team.copy(id = d.match.awayTeam.id)))
+                else -> r
+            }
+        })
+        return d.copy(insights = (d.insights ?: com.example.mintline.model.MatchInsights()).copy(table = mapped))
     }
 
     private companion object {

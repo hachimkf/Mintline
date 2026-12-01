@@ -84,7 +84,7 @@ class Scores365Client(
         "https://imagecache.365scores.com/image/upload/f_png,w_96,h_96,c_limit,q_auto:eco,dpr_2,d_Competitors:default1.png/v$v/Competitors/$id"
 
     private fun competitionLogo(id: Int, v: Int) =
-        "https://imagecache.365scores.com/image/upload/f_png,w_64,h_64,c_limit,q_auto:eco,dpr_2,d_Countries:round:default.png/v$v/Competitions/light/$id"
+        "https://imagecache.365scores.com/image/upload/f_png,w_64,h_64,c_limit,q_auto:eco,dpr_2,d_Countries:round:default.png/v$v/Competitions/$id"
 
     /** @param dateString yyyyMMdd (the app's date format); null = today in [zone]. */
     suspend fun fetchFixtures(dateString: String?, zone: ZoneId, skipApiSportsLeagues: Boolean = false): Result<List<Match>> = withContext(Dispatchers.IO) {
@@ -314,10 +314,16 @@ class Scores365Client(
     suspend fun standings(competitionId: Int): Result<List<com.example.mintline.model.StandingGroup>> = withContext(Dispatchers.IO) {
         runCatching {
             val arr = get("$base/standings/?${params(ZoneId.of("UTC"))}&competitions=$competitionId").optJSONArray("standings") ?: JSONArray()
-            (0 until arr.length()).mapNotNull { gi ->
+            (0 until arr.length()).flatMap { gi ->
                 val st = arr.getJSONObject(gi)
-                val rows = st.optJSONArray("rows") ?: return@mapNotNull null
-                val list = (0 until rows.length()).map { rows.getJSONObject(it) }.map { r ->
+                val rows = st.optJSONArray("rows") ?: return@flatMap emptyList()
+                // Tournaments return every group in one list; split by groupNum ("Group A", ...).
+                val groupNames = st.optJSONArray("groups")?.let { g -> (0 until g.length()).associate { g.getJSONObject(it).optInt("num") to g.getJSONObject(it).optString("name") } }.orEmpty()
+                val all = (0 until rows.length()).map { rows.getJSONObject(it) }
+                val buckets = if (groupNames.size > 1) all.groupBy { it.optInt("groupNum") }.toSortedMap().map { (n, rs) -> (groupNames[n] ?: "Group $n") to rs }
+                    else listOf(st.optString("displayName").ifBlank { st.optString("groupName") } to all)
+                buckets.mapNotNull { (groupName, groupRows) ->
+                val list = groupRows.map { r ->
                     val c = r.optJSONObject("competitor") ?: JSONObject()
                     com.example.mintline.model.TableRow(
                         row = com.example.mintline.model.StandingRow(
@@ -332,7 +338,8 @@ class Scores365Client(
                         )
                     )
                 }
-                if (list.isEmpty()) null else com.example.mintline.model.StandingGroup(st.optString("displayName").ifBlank { st.optString("groupName") }, list)
+                if (list.isEmpty()) null else com.example.mintline.model.StandingGroup(groupName, list.sortedBy { it.row.rank })
+                }
             }
         }
     }

@@ -76,7 +76,7 @@ object FootballCatalog {
         LeagueInfo("bel.1", "3901", "Belgian Pro League", "Belgium", "6", 36),
         LeagueInfo("eng.2", "3914", "Championship", "England", "24", 37),
         LeagueInfo("fifa.friendly", "3922", "International Friendlies", "World", "53", 38),
-        LeagueInfo("af.200", "af.200", "Botola Pro", "Morocco", "https://media.api-sports.io/football/leagues/200.png", 39),
+        LeagueInfo("af.200", "af.200", "Botola Pro", "Morocco", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/557", 39),
         LeagueInfo("fifa.wwc", "795", "Women's World Cup", "World", "60", 40, isCup = true, isWomen = true),
         LeagueInfo("uefa.weuro", "17915", "Women's EURO", "Europe", "2381", 41, isCup = true, isWomen = true),
         LeagueInfo("uefa.wchampions", "19483", "Women's Champions League", "Europe", "2408", 42, isCup = true, isWomen = true),
@@ -85,14 +85,14 @@ object FootballCatalog {
         LeagueInfo("fifa.friendly.w", "3923", "Women's Friendlies", "World", "70", 45, isWomen = true),
         // Additional competitions from livescoreFootball (worldcup26.ir)
         LeagueInfo("eng.3", "3916", "League One", "England", "26", 46),
-        LeagueInfo("eng.4", "3917", "League Two", "England", "27", 47),
-        LeagueInfo("eng.5", "3919", "National League", "England", "104", 48),
+        LeagueInfo("eng.4", "3917", "League Two", "England", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/3", 47),
+        LeagueInfo("eng.5", "3919", "National League", "England", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/4", 48),
         LeagueInfo("eng.trophy", "3921", "EFL Trophy", "England", "106", 49, isCup = true),
-        LeagueInfo("eng.w.fa", "8098", "Women's FA Cup", "England", "2315", 50, isCup = true, isWomen = true),
+        LeagueInfo("eng.w.fa", "8098", "Women's FA Cup", "England", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6217", 50, isCup = true, isWomen = true),
         LeagueInfo("esp.2", "3950", "LALIGA 2", "Spain", "16", 51),
-        LeagueInfo("esp.w.1", "20444", "Liga F", "Spain", "20444", 52, isWomen = true),
-        LeagueInfo("esp.copa_de_la_reina", "20445", "Copa de la Reina", "Spain", "20445", 53, isCup = true, isWomen = true),
-        LeagueInfo("aut.1", "3904", "Austrian Bundesliga", "Austria", "2195", 54),
+        LeagueInfo("esp.w.1", "20444", "Liga F", "Spain", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6220", 52, isWomen = true),
+        LeagueInfo("esp.copa_de_la_reina", "20445", "Copa de la Reina", "Spain", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6383", 53, isCup = true, isWomen = true),
+        LeagueInfo("aut.1", "3904", "Austrian Bundesliga", "Austria", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/111", 54),
         LeagueInfo("jpn.1", "3935", "J.League", "Japan", "59", 55),
         LeagueInfo("conmebol.sudamericana", "5454", "Copa Sudamericana", "South America", "1208", 56, isCup = true),
         LeagueInfo("uefa.super_cup", "5462", "UEFA Super Cup", "Europe", "1272", 57, isCup = true),
@@ -135,6 +135,19 @@ object FootballCatalog {
         LeagueInfo("per.1", "670", "Liga 1 Peru", "Peru", "1813", 94),
         LeagueInfo("par.1", "3934", "Paraguayan Primera", "Paraguay", "1892", 95),
         LeagueInfo("usa.open", "5337", "U.S. Open Cup", "USA", "69", 96, isCup = true),
+        // API-Football tournaments ("af.<id>"): own sections, pages, tables and draws
+        LeagueInfo("af.587", "af587", "FIFA U-17 World Cup", "World", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/5582", 10, isCup = true),
+        LeagueInfo("af.490", "af490", "FIFA U-20 World Cup", "World", "https://media.api-sports.io/football/leagues/490.png", 10, isCup = true),
+        LeagueInfo("af.19", "af19", "African Nations Championship", "Africa", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6265", 30, isCup = true),
+        LeagueInfo("af.36", "af36", "AFCON Qualifiers", "Africa", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/588", 31, isCup = true),
+        LeagueInfo("af.14", "af14", "UEFA Youth League", "Europe", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6297", 32, isCup = true),
+        LeagueInfo("af.850", "af850", "EURO U-21 Qualifiers", "Europe", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/322", 73, isCup = true),
+        LeagueInfo("af.914", "af914", "Maurice Revello Tournament", "World", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6136", 74, isCup = true),
+        LeagueInfo("af.200", "af200", "Botola Pro", "Morocco", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/557", 46),
+        LeagueInfo("af.233", "af233", "Egyptian Premier League", "Egypt", "https://media.api-sports.io/football/leagues/233.png", 47),
+        LeagueInfo("af.950", "af950", "FIFA U-17 Women's World Cup", "World", "https://imagecache.365scores.com/image/upload/f_png,w_128,h_128,c_limit,q_auto:eco,dpr_2/v1/Competitions/6085", 48, isCup = true, isWomen = true),
+        LeagueInfo("af.920", "af920", "FIFA U-20 Women's World Cup", "World", "https://media.api-sports.io/football/leagues/920.png", 48, isCup = true, isWomen = true),
+        LeagueInfo("af.922", "af922", "Women's AFCON", "Africa", "https://media.api-sports.io/football/leagues/922.png", 49, isCup = true, isWomen = true),
     )
 
     private val byEspnId = leagues.associateBy { it.espnId }
@@ -148,7 +161,7 @@ object FootballCatalog {
     fun rankOf(leagueId: String): Int = bySlug[leagueId]?.rank ?: if (leagueId.startsWith("s365.") || leagueId.startsWith("af.")) 50 else 1000
 
     /** Competitions shown in filters, the Leagues tab and the first-run picker. */
-    fun competitions(): List<Competition> = leagues.map {
+    fun competitions(): List<Competition> = leagues.sortedBy { it.rank }.map {
         Competition(id = it.slug, name = it.name, code = it.slug.substringBefore('.').uppercase(), logoUrl = it.logoUrl, country = it.country)
     }
 

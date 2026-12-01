@@ -536,9 +536,13 @@ class MainScreenViewModel(
     private fun followFavoriteLiveMatches() {
         val st = _uiState.value
         if (!st.matchNotificationsEnabled) return
-        st.matches.filter { it.isLive && (it.isFavorite || it.homeTeam.id in st.favoriteTeamIds || it.awayTeam.id in st.favoriteTeamIds) }
+        fun mine(m: com.example.mintline.model.Match) = m.isFavorite || m.homeTeam.id in st.favoriteTeamIds || m.awayTeam.id in st.favoriteTeamIds
+        st.matches.filter { it.isLive && mine(it) }
             .take(3)
             .forEach { LiveMatchService.follow(getApplication(), it.id, it.leagueId) }
+        // Favourite teams' upcoming games: reminder 15 min before, which also starts goal alerts at kick-off.
+        st.matches.filter { it.status == com.example.mintline.model.MatchStatus.SCHEDULED && mine(it) }
+            .forEach { com.example.mintline.notifications.MatchNotificationManager.scheduleMatchReminder(getApplication(), it) }
     }
 
     fun completeOnboarding(leagueIds: Set<String>, teamIds: Set<String>) {

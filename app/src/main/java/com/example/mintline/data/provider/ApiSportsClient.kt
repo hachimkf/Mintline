@@ -126,6 +126,8 @@ class ApiSportsClient(
                     val json = JSONObject(body)
                     val errors = json.opt("errors")
                     val hasErrors = (errors is JSONObject && errors.length() > 0) || (errors is JSONArray && errors.length() > 0)
+                    // Plan limits (e.g. current season on the free tier) won't change today: cache them so we don't keep paying.
+                    if (hasErrors && errors.toString().contains("plan", true)) { file.writeText(body); return@use json }
                     if (hasErrors) error("API error: $errors")
                     file.writeText(body)
                     json
@@ -284,6 +286,132 @@ class ApiSportsClient(
             if (rows.isEmpty()) null
             else StandingGroup(group.optJSONObject(0)?.optString("group").orEmpty(), rows)
         }
+    }
+
+    // ---------- competition pages ("af.<id>") ----------
+
+    /** Current season of a league, from the weekly cached league list. */
+    suspend fun currentSeason(leagueId: Int): Int {
+        val list = allLeagues()
+        val seasons = list?.let { arr ->
+            (0 until arr.length()).map { arr.getJSONObject(it) }
+                .firstOrNull { it.optJSONObject("league")?.optInt("id") == leagueId }
+                ?.optJSONArray("seasons")
+        }
+        val current = seasons?.let { s -> (0 until s.length()).map { s.getJSONObject(it) }.firstOrNull { it.optBoolean("current") } }
+        return current?.optInt("year")?.takeIf { it > 0 }
+            ?: seasons?.let { s -> (0 until s.length()).maxOfOrNull { s.getJSONObject(it).optInt("year") } }
+            ?: LocalDate.now().year
+    }
+
+    suspend fun leagueTables(leagueId: Int): Result<List<StandingGroup>> =
+        fetchStandings(leagueId, currentSeason(leagueId))
+
+    /** Top scorers and assists (24 h cache, 2 requests at most per league per day). */
+    suspend fun leaders(leagueId: Int): Result<com.example.mintline.model.LeagueLeaders> = runCatching {
+        val season = currentSeason(leagueId)
+        fun parse(path: String, goals: Boolean): suspend () -> List<com.example.mintline.model.PlayerLeader> = {
+            val arr = get(path, DAY)?.optJSONArray("response") ?: JSONArray()
+            (0 until minOf(arr.length(), 25)).map { arr.getJSONObject(it) }.mapNotNull { o ->
+                val p = o.optJSONObject("player") ?: return@mapNotNull null
+                val st = o.optJSONArray("statistics")?.optJSONObject(0)
+                val g = st?.optJSONObject("goals")
+                val value = if (goals) g?.optInt("total") ?: 0 else g?.optInt("assists") ?: 0
+                if (value <= 0) return@mapNotNull null
+                com.example.mintline.model.PlayerLeader(
+                    name = p.optString("name"),
+                    teamName = st?.optJSONObject("team")?.optString("name").orEmpty(),
+                    teamLogo = st?.optJSONObject("team")?.optString("logo"),
+                    value = value,
+                    matches = st?.optJSONObject("games")?.optInt("appearences")?.takeIf { it > 0 },
+                )
+            }
+        }
+        com.example.mintline.model.LeagueLeaders(
+            goals = parse("/players/topscorers?league=$leagueId&season=$season", true)(),
+            assists = parse("/players/topassists?league=$leagueId&season=$season", false)(),
+        )
+    }
+
+    /**
+     * Knockout draw built from the season's fixtures (12 h cache, one request):
+     * knockout rounds only, two-legged ties merged on aggregate, and ties ordered
+     * so each pair feeds the tie it produced in the next round.
+     */
+    suspend fun bracket(leagueId: Int): Result<com.example.mintline.model.Bracket?> = runCatching {
+        val season = currentSeason(leagueId)
+        val arr = get("/fixtures?league=$leagueId&season=$season", 12 * HOUR)?.optJSONArray("response") ?: return@runCatching null
+        val knockout = Regex("round of|quarter|semi|^final$|play-?off|knockout|1/8|1/16", RegexOption.IGNORE_CASE)
+        val fixtures = (0 until arr.length()).map { arr.getJSONObject(it) }
+            .filter { f ->
+                val r = f.optJSONObject("league")?.optString("round").orEmpty()
+                knockout.containsMatchIn(r) && !r.contains("3rd", true) && !r.contains("qualif", true)
+            }
+        if (fixtures.isEmpty()) return@runCatching null
+        data class Leg(val f: JSONObject, val homeId: Int, val awayId: Int, val ts: Long)
+        val byRound = fixtures.groupBy { it.optJSONObject("league")!!.optString("round").substringBefore(" - ").trim() }
+        val rounds = byRound.map { (name, list) ->
+            val legs = list.map { f ->
+                val t = f.optJSONObject("teams")
+                Leg(f, t?.optJSONObject("home")?.optInt("id") ?: 0, t?.optJSONObject("away")?.optInt("id") ?: 0,
+                    f.optJSONObject("fixture")?.optLong("timestamp") ?: 0L)
+            }
+            val ties = legs.groupBy { setOf(it.homeId, it.awayId) }.values.map { tieLegs ->
+                val ordered = tieLegs.sortedBy { it.ts }
+                val first = ordered.first()
+                val aId = first.homeId; val bId = first.awayId
+                val t0 = first.f.optJSONObject("teams")
+                var aGoals = 0; var bGoals = 0; var anyPlayed = false
+                ordered.forEach { leg ->
+                    val g = leg.f.optJSONObject("goals")
+                    if (g == null || g.isNull("home")) return@forEach
+                    anyPlayed = true
+                    val h = g.optInt("home"); val a = g.optInt("away")
+                    if (leg.homeId == aId) { aGoals += h; bGoals += a } else { aGoals += a; bGoals += h }
+                }
+                val last = ordered.last()
+                val lt = last.f.optJSONObject("teams")
+                val winnerId = when {
+                    lt?.optJSONObject("home")?.opt("winner") == true -> last.homeId
+                    lt?.optJSONObject("away")?.opt("winner") == true -> last.awayId
+                    else -> null
+                }
+                val short = last.f.optJSONObject("fixture")?.optJSONObject("status")?.optString("short").orEmpty()
+                val done = short in setOf("FT", "AET", "PEN", "AWD", "WO")
+                val note = when (short) {
+                    "AET" -> "After ET"
+                    "PEN" -> last.f.optJSONObject("score")?.optJSONObject("penalty")?.let { p ->
+                        val ph = p.optInt("home"); val pa = p.optInt("away")
+                        if (last.homeId == aId) "Pens $ph–$pa" else "Pens $pa–$ph"
+                    } ?: "Pens"
+                    else -> if (!done) last.f.optJSONObject("fixture")?.optString("date")?.take(10) else null
+                }
+                (aId to bId) to com.example.mintline.model.BracketTie(
+                    homeName = t0?.optJSONObject("home")?.optString("name").orEmpty(),
+                    homeLogo = t0?.optJSONObject("home")?.optString("logo"),
+                    awayName = t0?.optJSONObject("away")?.optString("name").orEmpty(),
+                    awayLogo = t0?.optJSONObject("away")?.optString("logo"),
+                    homeScore = if (anyPlayed) "$aGoals" else null,
+                    awayScore = if (anyPlayed) "$bGoals" else null,
+                    homeAdvanced = if (done && winnerId != null) winnerId == aId else null,
+                    note = note,
+                )
+            }
+            Triple(name, legs.minOf { it.ts }, ties)
+        }.sortedBy { it.second }
+        // Order each round so ties 2i and 2i+1 feed tie i of the next round.
+        val orderedRounds = MutableList(rounds.size) { rounds[it].third }
+        for (r in rounds.lastIndex - 1 downTo 0) {
+            val next = orderedRounds[r + 1]
+            fun slot(ids: Pair<Int, Int>): Int {
+                val idx = next.indexOfFirst { (n, _) -> ids.first in listOf(n.first, n.second) || ids.second in listOf(n.first, n.second) }
+                return if (idx < 0) Int.MAX_VALUE else idx
+            }
+            orderedRounds[r] = orderedRounds[r].sortedBy { slot(it.first) }
+        }
+        val out = rounds.indices.map { i -> com.example.mintline.model.BracketRound(rounds[i].first, orderedRounds[i].map { it.second }) }
+            .filter { it.ties.isNotEmpty() }
+        if (out.isEmpty()) null else com.example.mintline.model.Bracket("", out)
     }
 
     /** Requests used today (for the Settings screen). */

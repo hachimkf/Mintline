@@ -29,6 +29,8 @@ class MatchAlarmReceiver : BroadcastReceiver() {
             val reminders = context.getSharedPreferences("mintline_reminders", Context.MODE_PRIVATE)
             if (kickoff > 0 && reminders.getLong("sent_$matchId", 0) == kickoff) return
             reminders.edit().putLong("sent_$matchId", kickoff).remove("alarm_$matchId").apply()
+            // Start the live scorecard + goal alerts for this game right away (polls until full time).
+            LiveMatchService.follow(context, matchId, intent.getStringExtra(MatchNotificationManager.EXTRA_LEAGUE_ID) ?: "all")
             MatchNotificationManager.postKickoffNotification(
                 context = context,
                 matchId = matchId,
