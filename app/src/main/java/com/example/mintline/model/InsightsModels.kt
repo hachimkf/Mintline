@@ -80,4 +80,6 @@ data class BracketTie(
     val awayScore: String?,
     val homeAdvanced: Boolean?,   // null = not decided yet
     val note: String?,            // e.g. "After ET", "Pens", date
+    val matchId: String? = null,
+    val leagueId: String? = null,
 )

@@ -80,7 +80,7 @@ class EasySoccerDataEspnClient(
         targetZone: ZoneId = ZoneId.systemDefault()
     ): Result<MatchDetail> = withContext(Dispatchers.IO) {
         try {
-            val url = "$baseUrl/$league/summary?event=$eventId"
+            val url = "$baseUrl/${espnSummaryLeague(league)}/summary?event=$eventId"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mintline-Android/1.0 (EasySoccerData-Client)")

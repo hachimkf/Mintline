@@ -394,6 +394,8 @@ class ApiSportsClient(
                     homeScore = if (anyPlayed) "$aGoals" else null,
                     awayScore = if (anyPlayed) "$bGoals" else null,
                     homeAdvanced = if (done && winnerId != null) winnerId == aId else null,
+                    matchId = last.f.optJSONObject("fixture")?.optInt("id")?.takeIf { it > 0 }?.let { "af_$it" },
+                    leagueId = "af.$leagueId",
                     note = note,
                 )
             }

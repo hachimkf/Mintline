@@ -109,6 +109,8 @@ fun MatchDetailScreen(
     onOpenPlayer: (lineupId: String, name: String, team: String?) -> Unit = { _, _, _ -> },
     bracket: com.example.mintline.model.Bracket? = null,
     openLineups: Boolean = false,
+    bracketLoading: Boolean = false,
+    onOpenBracketMatch: (String, String) -> Unit = { _, _ -> },
 ) {
     var selectedTab by rememberSaveable(detail.match.id, openLineups) { mutableStateOf(if (openLineups) DetailTab.LINEUPS else DetailTab.EVENTS) }
     val match = detail.match
@@ -168,24 +170,42 @@ fun MatchDetailScreen(
                         DetailTab.LINEUPS -> LineupsTab(detail, onOpenPlayer)
                         DetailTab.TABLE -> Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             val table = detail.insights?.table
-                            if (table == null && bracket == null) {
-                                TabCard { EmptyTabNotice(Icons.Default.EmojiEvents, "No table for this game", "League tables and knockout draws appear here when the competition has them.") }
-                            }
-                            table?.let { t ->
+                            val cup = com.example.mintline.data.FootballCatalog.leagueBySlug(match.leagueId)?.isCup == true || bracket != null
+                            var showGroups by rememberSaveable(match.id) { mutableStateOf(false) }
+                            if (cup) {
                                 TabCard {
                                     Column {
-                                        Text(t.name.ifBlank { match.leagueName.substringBefore(" · ") }, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                                        Spacer(Modifier.height(10.dp))
-                                        com.example.mintline.ui.components.match.StandingsTable(t, highlightTeamIds = setOf(match.homeTeam.id, match.awayTeam.id))
+                                        Text("Competition draw", style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
+                                        Spacer(Modifier.height(8.dp))
+                                        when {
+                                            bracketLoading -> Text("Loading draw…", color = scheme.onSurfaceVariant)
+                                            bracket != null -> {
+                                                Text("Swipe across rounds · tap a match", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                                Spacer(Modifier.height(12.dp))
+                                                com.example.mintline.ui.components.match.BracketView(
+                                                    bracket, highlightNames = setOf(match.homeTeam.name, match.awayTeam.name),
+                                                    onOpenMatch = { id, _ -> onOpenBracketMatch(id, match.leagueId) }
+                                                )
+                                            }
+                                            else -> Text("The competition draw is unavailable right now.", color = scheme.onSurfaceVariant)
+                                        }
                                     }
                                 }
+                                if (table != null) Text(
+                                    if (showGroups) "Hide group standings" else "Show group standings",
+                                    color = scheme.primary,
+                                    modifier = Modifier.bouncyClickable { showGroups = !showGroups }.padding(12.dp)
+                                )
                             }
-                            bracket?.let { b ->
+                            if (!cup && table == null) {
+                                TabCard { EmptyTabNotice(Icons.Default.EmojiEvents, "No standings yet", "Standings appear when published.") }
+                            }
+                            if (!cup || showGroups) table?.let { t ->
                                 TabCard {
                                     Column {
-                                        Text("Knockout draw", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                                        Spacer(Modifier.height(12.dp))
-                                        com.example.mintline.ui.components.match.BracketView(b, highlightNames = setOf(match.homeTeam.name, match.awayTeam.name))
+                                        Text(t.name.ifBlank { match.leagueName.substringBefore(" · ") }, style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
+                                        Spacer(Modifier.height(10.dp))
+                                        com.example.mintline.ui.components.match.StandingsTable(t, highlightTeamIds = setOf(match.homeTeam.id, match.awayTeam.id))
                                     }
                                 }
                             }

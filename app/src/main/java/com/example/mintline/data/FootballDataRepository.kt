@@ -192,7 +192,10 @@ class DefaultFootballDataRepository(
     }
 
     override suspend fun getMatchDetail(matchId: String, leagueId: String): Result<MatchDetail> {
-        if (matchId.startsWith("s365_")) return scores365.fetchDetail(matchId, timeZoneManager.timeZone.value)
+        if (matchId.startsWith("s365_")) return scores365.fetchDetail(matchId, timeZoneManager.timeZone.value).map { d ->
+            val known = FootballCatalog.leagueBySlug(leagueId)
+            if (known == null) d else d.copy(match = d.match.copy(leagueId = known.slug, leagueName = known.name, leagueLogo = known.logoUrl))
+        }
         if (matchId.startsWith("af_") && apiSports.isEnabled) return apiSports.fetchDetail(matchId, timeZoneManager.timeZone.value).map { withFallbackTable(it) }
         if (_activeProvider.value == DataProviderType.DEMO_MODE || matchId.startsWith("m_")) {
             return Result.success(DemoDataProvider.getDemoMatchDetail(matchId))
@@ -253,13 +256,16 @@ class DefaultFootballDataRepository(
     override suspend fun getLeagueLeaders(leagueId: String) =
         leagueId.afId()?.let { apiSports.leaders(it) } ?: insightsClient.fetchLeaders(leagueId)
 
-    private fun String.afId(): Int? = if (startsWith("af.") && apiSports.isEnabled) removePrefix("af.").toIntOrNull() else null
+    private fun String.afId(): Int? = if (startsWith("af.")) removePrefix("af.").toIntOrNull() else null
 
     /** Knockout draw from 365Scores, matched to our league by name (free, no quota). */
     override suspend fun getBracket(leagueId: String, leagueName: String): Result<com.example.mintline.model.Bracket?> {
         leagueId.afId()?.let { id ->
-            apiSports.bracket(id).getOrNull()?.let { return Result.success(it) }
-            AF_TO_365[id]?.let { return scores365.bracket(it) }
+            AF_TO_365[id]?.let { cid ->
+                scores365.bracket(cid).getOrNull()?.let { return Result.success(it) }
+            }
+            if (apiSports.isEnabled) apiSports.bracket(id).getOrNull()?.let { return Result.success(it) }
+            return Result.success(null)
         }
         val compId = if (leagueId.startsWith("s365.")) leagueId.removePrefix("s365.").toIntOrNull()
         else BRACKET_IDS[leagueId] ?: scores365.competitionIdFor(FootballCatalog.leagueBySlug(leagueId)?.name ?: leagueName.substringBefore(" · "))

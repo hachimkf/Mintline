@@ -250,6 +250,7 @@ fun MainScreen(
                         loading = state.leagueLoading,
                         favoriteTeamIds = state.favoriteTeamIds,
                         onBack = viewModel::closeLeague,
+                        onOpenMatch = { matchId, leagueId -> viewModel.openMatchDetail(matchId, leagueId) },
                         onShowMatches = {
                             viewModel.closeLeague()
                             viewModel.selectCompetition(id)
@@ -271,9 +272,27 @@ fun MainScreen(
                         onToggleFavorite = viewModel::toggleFavorite,
                         onOpenPlayer = viewModel::openPlayer,
                         bracket = state.detailBracket,
-                        openLineups = state.showLineupsOnOpen
+                        openLineups = state.showLineupsOnOpen,
+                        bracketLoading = state.detailBracketLoading,
+                        onOpenBracketMatch = { id, league -> viewModel.openMatchDetail(id, league) }
                     )
                 }
+            }
+
+            if (state.isLoadingDetail) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator()
+                }
+            }
+            state.detailError?.let { message ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = viewModel::dismissMatchError,
+                    title = { androidx.compose.material3.Text("Couldn't open match") },
+                    text = { androidx.compose.material3.Text(message) },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(onClick = viewModel::dismissMatchError) { androidx.compose.material3.Text("Close") }
+                    }
+                )
             }
 
             // Player profile sits on top of the match and league screens

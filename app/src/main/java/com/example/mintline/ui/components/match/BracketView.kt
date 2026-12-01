@@ -38,11 +38,12 @@ import androidx.compose.ui.unit.dp
 import com.example.mintline.model.Bracket
 import com.example.mintline.model.BracketTie
 import com.example.mintline.theme.Mint
+import com.example.mintline.ui.components.bouncyClickable
 import com.example.mintline.ui.components.TeamCrest
 import com.example.mintline.ui.components.staggeredEntrance
 
 private val TieWidth = 168.dp
-private val TieHeight = 76.dp
+private val TieHeight = 68.dp
 private val ColumnGap = 34.dp
 private val BaseGap = 12.dp
 
@@ -52,7 +53,7 @@ private val BaseGap = 12.dp
  * winners highlighted and the final crowned with a trophy.
  */
 @Composable
-fun BracketView(bracket: Bracket, modifier: Modifier = Modifier, highlightNames: Set<String> = emptySet()) {
+fun BracketView(bracket: Bracket, modifier: Modifier = Modifier, highlightNames: Set<String> = emptySet(), onOpenMatch: (String, String) -> Unit = { _, _ -> }) {
     val scheme = MaterialTheme.colorScheme
     val mint = Mint.colors
     val rounds = bracket.rounds
@@ -89,7 +90,7 @@ fun BracketView(bracket: Bracket, modifier: Modifier = Modifier, highlightNames:
                         round.ties.forEachIndexed { i, tie ->
                             val top: Dp = step * i + (step - TieHeight) / 2
                             Box(Modifier.padding(top = top.coerceAtLeast(0.dp)).staggeredEntrance(i + r * 4, stepMs = 35)) {
-                                TieCard(tie, isFinal, highlightNames)
+                                TieCard(tie, isFinal, highlightNames, onOpenMatch)
                             }
                         }
                         // connectors to the next round
@@ -121,7 +122,7 @@ fun BracketView(bracket: Bracket, modifier: Modifier = Modifier, highlightNames:
 }
 
 @Composable
-private fun TieCard(tie: BracketTie, isFinal: Boolean, highlight: Set<String>) {
+private fun TieCard(tie: BracketTie, isFinal: Boolean, highlight: Set<String>, onOpenMatch: (String, String) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val mint = Mint.colors
     Column(
@@ -131,7 +132,8 @@ private fun TieCard(tie: BracketTie, isFinal: Boolean, highlight: Set<String>) {
             .clip(RoundedCornerShape(20.dp))
             .background(if (mint.isDark) scheme.surfaceContainerHigh else scheme.surfaceContainerLowest)
             .then(if (isFinal) Modifier.background(mint.gold.copy(alpha = 0.08f)) else Modifier)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .then(if (tie.matchId != null && tie.leagueId != null) Modifier.bouncyClickable { onOpenMatch(tie.matchId, tie.leagueId) } else Modifier)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.SpaceEvenly
     ) {
         TieRow(tie.homeName, tie.homeLogo, tie.homeScore, tie.homeAdvanced == true, tie.homeAdvanced == false, tie.homeName in highlight)

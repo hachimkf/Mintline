@@ -68,6 +68,8 @@ data class MintlineUiState(
     val isCustomTimeZone: Boolean = false,
     val matchNotificationsEnabled: Boolean = true,
     val detailBracket: com.example.mintline.model.Bracket? = null,
+    val detailBracketLoading: Boolean = false,
+    val detailError: String? = null,
     val leagueBracket: com.example.mintline.model.Bracket? = null,
     val playerOpen: Boolean = false,
     val playerLoading: Boolean = false,
@@ -468,24 +470,29 @@ class MainScreenViewModel(
 
     fun openMatchDetail(matchId: String, leagueId: String = "all", lineups: Boolean = false) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingDetail = true, showLineupsOnOpen = lineups) }
+            _uiState.update { it.copy(isLoadingDetail = true, showLineupsOnOpen = lineups, detailError = null) }
             val res = repository.getMatchDetail(matchId, leagueId)
+            val detail = res.getOrNull()
+            val isCup = detail?.match?.let { FootballCatalog.leagueBySlug(it.leagueId)?.isCup } == true
             _uiState.update {
                 val favIds = repository.favorites.value.matchIds
                 it.copy(
-                    selectedMatchDetail = res.getOrNull()?.let { d ->
-                        d.copy(match = d.match.copy(isFavorite = favIds.contains(d.match.id)))
-                    },
+                    selectedMatchDetail = detail?.let { d -> d.copy(match = d.match.copy(isFavorite = favIds.contains(d.match.id))) },
                     isLoadingDetail = false,
-                    detailBracket = null
+                    detailBracket = null,
+                    detailBracketLoading = isCup,
+                    detailError = if (detail == null) "Match details are unavailable. Check your connection and try again." else null
                 )
             }
-            // knockout draw for the match's competition (cups only show one)
-            res.getOrNull()?.match?.let { m ->
+            detail?.match?.takeIf { isCup }?.let { m ->
                 val b = repository.getBracket(m.leagueId, m.leagueName).getOrNull()
-                _uiState.update { s -> if (s.selectedMatchDetail?.match?.id == m.id) s.copy(detailBracket = b) else s }
+                _uiState.update { s -> if (s.selectedMatchDetail?.match?.id == m.id) s.copy(detailBracket = b, detailBracketLoading = false) else s }
             }
         }
+    }
+
+    fun dismissMatchError() {
+        _uiState.update { it.copy(detailError = null) }
     }
 
     fun closeMatchDetail() {

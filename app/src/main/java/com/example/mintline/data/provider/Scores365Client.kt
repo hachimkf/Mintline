@@ -366,6 +366,8 @@ class Scores365Client(
                         awayName = p2.optString("name"), awayLogo = p2.optInt("competitorId").takeIf { it > 0 }?.let { teamLogo(it, 1) },
                         homeScore = score(if (homeIsP1) hc else ac), awayScore = score(if (homeIsP1) ac else hc),
                         homeAdvanced = if (q1 || q2) q1 else null,
+                        matchId = game?.optInt("id")?.takeIf { it > 0 }?.let { "s365_$it" },
+                        leagueId = "s365.$competitionId",
                         note = game?.optString("shortStatusText")?.takeIf { it.isNotBlank() && it != "Ended" && it != "FT" }
                             ?: game?.optString("startTime")?.take(10)?.takeIf { game.optInt("statusGroup") != 4 },
                     )
@@ -373,7 +375,7 @@ class Scores365Client(
                 if (ties.isEmpty()) null else com.example.mintline.model.BracketRound(st.optString("name"), ties)
             }
             if (rounds.isEmpty()) null else com.example.mintline.model.Bracket(b.optString("name"), rounds)
-        }
+        }.onFailure { android.util.Log.w("Scores365", "Unable to load competition draw $competitionId", it) }
     }
 
     private fun JSONArray?.byId(): Map<Int, JSONObject> {

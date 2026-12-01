@@ -79,11 +79,13 @@ fun LeaguePageScreen(
     favoriteTeamIds: Set<String>,
     onBack: () -> Unit,
     onShowMatches: () -> Unit,
+    onOpenMatch: (String, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val info = FootballCatalog.leagueBySlug(leagueId)
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var showGroups by rememberSaveable(leagueId) { androidx.compose.runtime.mutableStateOf(false) }
     val backdrop = rememberGlassBackdrop()
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -134,23 +136,34 @@ fun LeaguePageScreen(
                     }
                 }
 
-                val tabs = if (bracket != null) PageTabs + "Bracket" else PageTabs
+                val tabs = PageTabs
                 PillTabs(tabs, tab.coerceAtMost(tabs.lastIndex)) { tab = it }
 
                 AnimatedContent(targetState = tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "leagueTab") { t ->
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         when {
-                            loading && tables.isEmpty() && leaders == null -> LoadingStateView(message = "Loading the table…")
-                            t == 3 && bracket != null -> Column(Modifier.fillMaxWidth().floatingCard(shape = RoundedCornerShape(32.dp)).padding(14.dp)) {
-                                com.example.mintline.ui.components.match.BracketView(bracket)
-                            }
-                            t == 0 && tables.isEmpty() -> Empty("No table for this competition yet")
-                            t == 0 -> tables.forEach { g ->
-                                Column(Modifier.fillMaxWidth().floatingCard(shape = RoundedCornerShape(32.dp)).padding(10.dp)) {
-                                    if (tables.size > 1 || g.name.isNotBlank()) {
-                                        Text(g.name, style = MaterialTheme.typography.titleMedium, color = scheme.onSurface, modifier = Modifier.padding(8.dp))
+                            loading && tables.isEmpty() && leaders == null && bracket == null -> LoadingStateView(message = "Loading the table…")
+                            t == 0 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                val cup = info?.isCup == true || bracket != null
+                                if (cup) Column(Modifier.fillMaxWidth().floatingCard(shape = RoundedCornerShape(24.dp)).padding(14.dp)) {
+                                    Text("Competition draw", style = MaterialTheme.typography.titleLarge, color = scheme.onSurface)
+                                    Spacer(Modifier.height(8.dp))
+                                    if (bracket != null) {
+                                        Text("Swipe across rounds · tap a match", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                        Spacer(Modifier.height(12.dp))
+                                        com.example.mintline.ui.components.match.BracketView(bracket, onOpenMatch = { id, _ -> onOpenMatch(id, leagueId) })
+                                    } else Text("The competition draw is unavailable right now.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                                }
+                                if (cup && tables.isNotEmpty()) Text(
+                                    if (showGroups) "Hide group standings" else "Show group standings", color = scheme.primary,
+                                    modifier = Modifier.bouncyClickable { showGroups = !showGroups }.padding(12.dp))
+                                if (!cup && tables.isEmpty()) Empty("No standings published yet")
+                                if (!cup || showGroups) tables.forEach { g ->
+                                    Column(Modifier.fillMaxWidth().floatingCard(shape = RoundedCornerShape(24.dp)).padding(10.dp)) {
+                                        if (tables.size > 1 || g.name.isNotBlank()) Text(g.name, style = MaterialTheme.typography.titleMedium,
+                                            color = scheme.onSurface, modifier = Modifier.padding(8.dp))
+                                        StandingsTable(g, highlightTeamIds = favoriteTeamIds)
                                     }
-                                    StandingsTable(g, highlightTeamIds = favoriteTeamIds)
                                 }
                             }
                             else -> {
