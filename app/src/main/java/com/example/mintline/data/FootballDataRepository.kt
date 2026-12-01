@@ -135,11 +135,27 @@ class DefaultFootballDataRepository(
 
         return if (rawMatches.isNotEmpty() || liveResult.isSuccess || proxyMatches.isNotEmpty()) {
             // drop any 365Scores game ESPN already has (same two teams)
-            fun key(m: Match) = (m.homeTeam.name + "|" + m.awayTeam.name).lowercase().replace(Regex("[^a-z|]"), "")
+            // "Australia U17" (API-Football) and "Australia" (ESPN) are the same side: drop age tags before comparing.
+            fun key(m: Match) = (m.homeTeam.name + "|" + m.awayTeam.name).lowercase()
+                .replace(Regex("""\bu-?\s?\d{2}\b|\(w\)"""), "").replace(Regex("[^a-z|]"), "")
             val espnKeys = rawMatches.map(::key).toSet()
             // ESPN first, then API-Football, then 365Scores — skip a game already listed by an earlier source
             val seen = rawMatches.map(::key).toMutableSet()
-            val extra = (apiSportsMatches + s365Matches).filter { seen.add(key(it)) }
+            // Sources also spell countries differently ("South Korea" / "Korea Republic U17"): a game kicking
+            // off at the same time with one team in common is the same game.
+            fun side(n: String) = n.lowercase().replace(Regex("""\bu-?\s?\d{2}\b|\(w\)"""), "").replace(Regex("[^a-z]"), "")
+            fun kickoff(m: Match) = com.example.mintline.data.timezone.TimeZoneManager.getKickoffEpochMillis(m.dateIso)
+            val kept = rawMatches.toMutableList()
+            fun sameGame(a: Match, b: Match): Boolean {
+                val ka = kickoff(a) ?: return false; val kb = kickoff(b) ?: return false
+                if (kotlin.math.abs(ka - kb) > 20 * 60_000L) return false
+                fun eq(x: String, y: String) = side(x).let { it.isNotEmpty() && it == side(y) }
+                return eq(a.homeTeam.name, b.homeTeam.name) || eq(a.awayTeam.name, b.awayTeam.name) ||
+                    eq(a.homeTeam.name, b.awayTeam.name) || eq(a.awayTeam.name, b.homeTeam.name)
+            }
+            val extra = (apiSportsMatches + s365Matches).filter { m ->
+                seen.add(key(m)) && kept.none { sameGame(it, m) } && kept.add(m)
+            }
             val list = rawMatches + extra
 
             _lastUpdatedTimestamp.value = System.currentTimeMillis()
